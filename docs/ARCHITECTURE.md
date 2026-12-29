@@ -25,3 +25,9 @@ VR performance evidence comes from manual headset/VD observations alongside GPU 
 `build.ps1 -Publish` tests, builds and publishes a self-contained x64 package. Runtime/native extraction is handled by .NET single-file deployment. Packaging includes runtime legal notices, documentation and a per-user install script. Application data is outside installation and source folders. Updating binaries leaves profiles and benchmark history in place.
 
 Use GitHub CLI for source/release operations. Release notes should identify checks actually completed and distinguish telemetry validation from an in-game benchmark. Do not commit user snapshots, game definitions, audit reports, captures, local paths/settings or credentials.
+
+## Elite Console v2 discovery
+
+The proposed Cockpit module has a standalone feasibility probe and supervised
+bench test. See the [continuation handoff](COCKPIT-HANDOFF.md) and
+[ADR 019](adr/019-elite-console-v2-cockpit-feasibility.md).
