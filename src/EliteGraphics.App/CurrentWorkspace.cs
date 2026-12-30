@@ -9,15 +9,15 @@ public partial class MainWindow
 {
     bool currentWorkspace;
     void NeedSavedPreset(){NeedSelection();if(currentWorkspace)throw new InvalidOperationException("Save the current workspace as a preset first.");}
+    void NeedOpenPreset(){if(viewingGame)throw new InvalidOperationException("Open a preset in the list first.");NeedSavedPreset();}
     void LoadCurrentState()
     {
         NoRecording();if(GameRunning())throw new InvalidOperationException("Close Elite normally before loading its saved settings.");
         var files=FileSet.Read(settings.Paths.Graphics);files.Validate();var defs=settings.Paths.ReadDefinitions();var build=settings.Paths.Build();
         if(GameRunning()||files.Fingerprint()!=FileSet.Read(settings.Paths.Graphics).Fingerprint()||!defs.SequenceEqual(settings.Paths.ReadDefinitions())||build!=settings.Paths.Build())throw new InvalidOperationException("Settings changed while reading. Try loading again.");
         if(!ConfirmLeave())return;
-        loading=true;ProfilesList.SelectedItem=null;loading=false;
+        if(GameRunning()||files.Fingerprint()!=FileSet.Read(settings.Paths.Graphics).Fingerprint()||!defs.SequenceEqual(settings.Paths.ReadDefinitions())||build!=settings.Paths.Build())throw new InvalidOperationException("The game files changed while the question was open. Try again.");
         LoadProfile(new ProfileRevision{Name="Current game settings",Mode=GraphicsModel.General(files,"StereoscopicMode")=="0"?"FLAT":"VR",GameBuild=build,Hashes=files.Hashes()},files,defs);
-        MainTabs.SelectedItem=ConfigureTab;
     }
     void SaveCurrent_Click(object sender,RoutedEventArgs e)=>Guard(()=>
     {
@@ -30,14 +30,13 @@ public partial class MainWindow
     {
         NoRecording();NeedSavedPreset();var count=store.History(selected!.Id).Count;
         if(MessageBox.Show(this,$"Delete preset ‘{selected.Name}’ from the library?\n\n{count} revision(s) will be hidden. Revision files remain in the local library for recovery and benchmark references. Other presets and the settings applied to the game stay unchanged."+(IsDirty?"\n\nUnsaved edits will be discarded.":""),"Delete preset",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
-        store.Delete(selected.Id);currentWorkspace=false;draftFiles=null;selected=null;selectedFiles=null;editorKey=EditorKey();
-        RefreshLibrary();
-        if(selected==null){MainTabs.IsEnabled=false;DirtyStatus.Text="";ProfileTitle.Text="No preset selected";ProfileSubtitle.Text="Load current game settings or create a preset with +.";UpdatePresetButton.IsEnabled=ForkPresetButton.IsEnabled=DeletePresetButton.IsEnabled=DiscardButton.IsEnabled=false;SaveCurrentButton.Visibility=Visibility.Collapsed;UpdateApplyHeader();UpdateInventory();}
+        store.Delete(selected.Id);currentWorkspace=false;draftFiles=null;selected=null;selectedFiles=null;terminalRows=[];editorKey=EditorKey();
+        RefreshLibrary();if(selected==null)ShowGameFiles();
     });
     void AcceptDraft(FileSet files)
     {
         files.Validate();_=GraphicsModel.ActiveFile(files);
-        draftFiles=files;LoadDraftControls(files);RefreshDirty();UpdateInventory();
+        draftFiles=files;ClearOutcome();LoadDraftControls(files);RefreshDirty();UpdateInventory();
     }
     void EditSetting_Click(object sender,RoutedEventArgs e)
     {

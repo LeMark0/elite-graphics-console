@@ -20,6 +20,10 @@ public sealed class TerminalSetting : INotifyPropertyChanged
     public required string Category { get; init; }
     public required string Saved { get; init; }
     public required string SavedDisplay { get; init; }
+    public required string GameSource { get; init; }
+    public string GameValue { get; private set; } = "";
+    public bool GameDiffers { get; private set; }
+    public void ShowGame(string value,bool differs) { GameValue=value;GameDiffers=differs;Changed(nameof(GameValue));Changed(nameof(GameDiffers)); }
     public string? Texture { get; init; }
     public bool IsStarCount { get; init; }
     public bool Editable { get; init; }
@@ -57,27 +61,49 @@ public partial class MainWindow
         if(row.Source=="DisplaySettings.xml"||key.Contains("fov")||key.Contains("gamma"))return "DISPLAY";
         return "ADVANCED / OTHER";
     }
+    const string StarPath="GalaxyMap/StarInstanceCount";
+    static readonly (string Feature,string Label)[] TextureFeatures=[("Planets","Planet texture size"),("GalaxyBackground","Galaxy background texture size")];
+    /// <summary>Resolved values for the selected tiers. Their source changes with the tier, so the path alone identifies them.</summary>
+    static IReadOnlyList<SettingEntry> EffectiveEntries(FileSet files,byte[] definitions)
+    {
+        EffectiveValue Read(string label,Func<EffectiveValue> read){try{return read();}catch(Exception ex) when(ex is InvalidDataException or KeyNotFoundException or InvalidOperationException){return new(label,"Unavailable",ex.Message);}}
+        var stars=Read("Visible star count",()=>GraphicsModel.StarCount(files,definitions));
+        var rows=new List<SettingEntry>{new("Visible star count",stars.Value,stars.Source,StarPath,"Effective count at the selected Galaxy map quality tier. Editing updates only this tier's star count; other overrides are preserved."){DisplayValue=stars.Value}};
+        if(definitions.Length>0)rows.AddRange(TextureFeatures.Select(x=>
+        {
+            var texture=Read(x.Label,()=>GraphicsModel.Texture(files,definitions,x.Feature));
+            return new SettingEntry(x.Label,texture.Value,texture.Source,x.Feature,"Effective texture at the selected environment tier. Edits create or update only that tier's override; dormant tiers are retained."){DisplayValue=int.TryParse(texture.Value,out _)?texture.Value+" px":texture.Value};
+        }));
+        return rows;
+    }
+    const string Resolved="(resolved)";
+    (string Value,bool Differs) InGame(string source,SettingEntry entry)
+    {
+        if(checkedGameFiles==null)return("Unknown",false);
+        if(!gameEntries.TryGetValue((source,entry.Path),out var game))return("Not in files",true);
+        var differs=game.Value!=entry.Value;
+        return(differs&&game.DisplayValue==entry.DisplayValue?game.Value:game.DisplayValue,differs);
+    }
+    TerminalSetting Row(string source,SettingEntry entry,SettingEntry original,bool editable,IReadOnlyList<TerminalChoice> choices)
+    {
+        var feature=source==Resolved&&entry.Path!=StarPath?entry.Path:null;
+        var row=new TerminalSetting{Entry=entry,GameSource=source,Category=feature!=null||source==Resolved?"PLANETS / GALAXY":Category(entry),Saved=original.Value,SavedDisplay=original.DisplayValue,
+            Texture=feature,IsStarCount=source==Resolved&&feature==null,Editable=editable,Choices=choices,OnInput=InlineInputChanged};
+        ShowGameValue(row);return row;
+    }
+    void ShowGameValue(TerminalSetting row){var (value,differs)=InGame(row.GameSource,row.Entry);row.ShowGame(value,differs);}
     void BuildTerminalRows(FileSet files)
     {
-        var saved=selectedFiles==null?[]:SettingsInventory.Build(selectedFiles,selectedDefinitions,true,true);
-        terminalRows=inventory.Select(entry=>{
-            var original=saved.FirstOrDefault(r=>r.Source==entry.Source&&r.Path==entry.Path)??entry;
-            return new TerminalSetting{Entry=entry,Category=Category(entry),Saved=original.Value,SavedDisplay=original.DisplayValue,
-                Editable=entry.CanEdit&&selected?.Historical==false,Choices=SettingEditor.Choices(entry,selectedDefinitions).Select(c=>new TerminalChoice(c.Value,c.Label)).ToArray(),OnInput=InlineInputChanged};
-        }).ToList();
-        if(selectedFiles!=null)
-        {
-            EffectiveValue ReadStars(FileSet data){try{return GraphicsModel.StarCount(data,selectedDefinitions);}catch(Exception ex) when(ex is InvalidDataException or KeyNotFoundException){return new("Visible star count","Unavailable",ex.Message);}}
-            var stars=ReadStars(files);var original=ReadStars(selectedFiles);
-            terminalRows.Add(new TerminalSetting{Entry=new SettingEntry("Visible star count",stars.Value,stars.Source,"GalaxyMap/StarInstanceCount","Effective count at the selected Galaxy map quality tier. Editing updates only this tier's star count; other overrides are preserved.") {DisplayValue=stars.Value},IsStarCount=true,Category="PLANETS / GALAXY",Saved=original.Value,SavedDisplay=original.Value,Editable=selected?.Historical==false&&stars.Value!="Unavailable",OnInput=InlineInputChanged});
-        }
-        if(selectedDefinitions.Length>0 && selectedFiles!=null)
-            foreach(var (feature,label) in new[]{("Planets","Planet texture size"),("GalaxyBackground","Galaxy background texture size")})
-            {
-                var texture=GraphicsModel.Texture(files,selectedDefinitions,feature);var original=GraphicsModel.Texture(selectedFiles,selectedDefinitions,feature);
-                var choices=new[]{512,1024,2048,2560,4096}.Select(v=>v.ToString(CultureInfo.InvariantCulture)).Append(texture.Value).Distinct().Select(v=>new TerminalChoice(v,v+" px")).ToArray();
-                terminalRows.Add(new TerminalSetting{Entry=new SettingEntry(label,texture.Value,texture.Source,feature,"Effective texture at the selected environment tier. Edits create or update only that tier's override; dormant tiers are retained."){DisplayValue=texture.Value+" px"},Texture=feature,Category="PLANETS / GALAXY",Saved=original.Value,SavedDisplay=original.Value+" px",Editable=selected?.Historical==false,Choices=choices,OnInput=InlineInputChanged});
-            }
+        var saved=SettingsInventory.Build(selectedFiles!,selectedDefinitions,true,true).ToDictionary(x=>(x.Source,x.Path));var savedEffective=EffectiveEntries(selectedFiles!,selectedDefinitions);
+        var editable=selected?.Historical==false;
+        terminalRows=inventory.Select(entry=>Row(entry.Source,entry,saved.GetValueOrDefault((entry.Source,entry.Path),entry),entry.CanEdit&&editable,SettingEditor.Choices(entry,selectedDefinitions).Select(c=>new TerminalChoice(c.Value,c.Label)).ToArray()))
+            .Concat(EffectiveEntries(files,selectedDefinitions).Select(entry=>Row(Resolved,entry,savedEffective.First(x=>x.Path==entry.Path),editable&&entry.Value!="Unavailable",entry.Path==StarPath?[]:
+                new[]{512,1024,2048,2560,4096}.Select(v=>v.ToString(CultureInfo.InvariantCulture)).Append(entry.Value).Distinct().Select(v=>new TerminalChoice(v,int.TryParse(v,out _)?v+" px":v)).ToArray()))).ToList();
+    }
+    void BuildGameRows()
+    {
+        gameRows=checkedGameFiles==null?[]:SettingsInventory.Build(checkedGameFiles,installedDefinitions,InspectOlder.IsChecked==true,InspectDefaults.IsChecked==true).Select(entry=>Row(entry.Source,entry,entry,false,[]))
+            .Concat(EffectiveEntries(checkedGameFiles,installedDefinitions).Select(entry=>Row(Resolved,entry,entry,false,[]))).ToList();
     }
     void ShowTerminalRows()
     {
@@ -85,22 +111,26 @@ public partial class MainWindow
         var key=(SettingsGrid.SelectedItem as TerminalSetting)?.Entry;
         var query=SettingsSearch.Text.Trim();var category=(CategoryBox.SelectedItem as ComboBoxItem)?.Content as string;
         var order=new[]{"VR / RENDERING","PLANETS / GALAXY","TERRAIN","LIGHTING / EFFECTS","DISPLAY","HUD","ADVANCED / OTHER"};
-        var rows=terminalRows.Where(r=>(CategoryBox.SelectedIndex<=0||r.Category==category)&&(query.Length==0||string.Join(" ",r.Entry.Setting,r.Entry.Description,r.Entry.DisplayValue,r.Entry.Value,r.Entry.Source,r.Entry.Path).Contains(query,StringComparison.OrdinalIgnoreCase))).OrderBy(r=>Array.IndexOf(order,r.Category)).ThenBy(r=>r.Texture==null?1:0).ThenBy(r=>r.Entry.Setting).ToList();
+        var source=viewingGame?gameRows:terminalRows;
+        // A pending edit stays visible whatever the filter says: it blocks Save and Apply until it is finished.
+        var rows=source.Where(r=>r.Pending||(CategoryBox.SelectedIndex<=0||r.Category==category)&&(query.Length==0||string.Join(" ",r.Entry.Setting,r.Entry.Description,r.Entry.DisplayValue,r.Entry.Value,r.Entry.Source,r.Entry.Path).Contains(query,StringComparison.OrdinalIgnoreCase))).OrderBy(r=>Array.IndexOf(order,r.Category)).ThenBy(r=>r.Texture==null?1:0).ThenBy(r=>r.Entry.Setting).ToList();
         var view=new ListCollectionView(rows);view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(TerminalSetting.Category)));SettingsGrid.ItemsSource=view;
-        SettingsGrid.SelectedItem=rows.FirstOrDefault(r=>key!=null&&r.Entry.Source==key.Source&&r.Entry.Path==key.Path)??rows.FirstOrDefault();
-        InventorySummary.Text=$"{rows.Count} / {terminalRows.Count} values · Saved-file values; running-game output is not measured.";
+        SettingsGrid.SelectedItem=rows.FirstOrDefault(r=>key!=null&&r.Entry.Path==key.Path&&(r.Entry.Source==key.Source||r.Texture!=null||r.IsStarCount))??rows.FirstOrDefault();
+        InventorySummary.Text=$"{rows.Count} of {source.Count} values";
+        SettingsGrid.Columns[1].Visibility=Show(!viewingGame);SettingsGrid.Columns[2].Header=viewingGame?"GAME FILES":"EDITOR";SizeSettingColumn(SettingsGrid.ActualWidth);
+        DetailEditor.Visibility=DetailActions.Visibility=Show(!viewingGame);
     }
     void InlineInputChanged(TerminalSetting row)
     {
         row.Error="";RefreshDirty();ShowSettingDetail(row);
     }
-    void Category_Changed(object sender,SelectionChangedEventArgs e){if(!InlinePending)ShowTerminalRows();}
+    void Category_Changed(object sender,SelectionChangedEventArgs e){if(viewingGame||!InlinePending)ShowTerminalRows();}
     void Setting_Selected(object sender,SelectionChangedEventArgs e){if(SettingsGrid.SelectedItem is TerminalSetting row)ShowSettingDetail(row);}
     void ShowSettingDetail(TerminalSetting row)
     {
         if(DetailTitle==null)return;
-        DetailTitle.Text=row.Entry.Setting.ToUpperInvariant();DetailNote.Text=row.Entry.Description+"\n\n"+row.Entry.Note+(row.Editable&&row.Choices.Count==0?"\n\nEdit raw values: multipliers use 1.0; percentage fields use fractions (0.7 = 70%).":"");
-        DetailSaved.Text=row.SavedDisplay;DetailDraft.Text=row.Pending?row.Input:row.Entry.DisplayValue;
+        DetailTitle.Text=row.Entry.Setting.ToUpperInvariant();DetailNote.Text=row.Entry.Description+"\n\n"+row.Entry.Note+(row.Editable&&row.Choices.Count==0?"\n\nEdit raw values: multipliers use 1.0; percentage fields use fractions (0.7 = 70%). Enter commits, Esc cancels.":"");
+        DetailGame.Text=viewingGame?row.Entry.DisplayValue:row.GameValue;DetailSaved.Text=row.SavedDisplay;DetailDraft.Text=row.Pending?row.Input:row.Entry.DisplayValue;
         DetailSource.Text=row.Entry.Source;DetailPath.Text=row.Entry.Path+"\n"+row.Entry.Value;
         ResetSettingButton.IsEnabled=row.Editable&&(row.Pending||row.Entry.Value!=row.Saved)&&(!row.IsStarCount||int.TryParse(row.Saved,out _));
     }
@@ -154,6 +184,10 @@ public partial class MainWindow
     void TerminalNotes_Changed(object sender,TextChangedEventArgs e){if(NotesBox!=null&&!loading)NotesBox.Text=TerminalNotes.Text;}
     void SettingsGrid_SizeChanged(object sender,SizeChangedEventArgs e)
     {
-        if(SettingsGrid.Columns.Count>0)SettingsGrid.Columns[0].Width=new DataGridLength(Math.Max(150,e.NewSize.Width-308));
+        SizeSettingColumn(e.NewSize.Width);
+    }
+    void SizeSettingColumn(double width)
+    {
+        if(SettingsGrid.Columns.Count>2&&width>0)SettingsGrid.Columns[0].Width=new DataGridLength(Math.Max(150,width-280-(viewingGame?0:118)));
     }
 }

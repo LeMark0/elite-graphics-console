@@ -20,6 +20,12 @@ Each run has metadata, a flushed GPU CSV and optional copied screenshots/Present
 
 VR performance evidence comes from manual headset/VD observations alongside GPU trends. PresentMon import is FLAT-only and isolates one Elite swapchain. Comparison links results to recorded revision IDs and actual saved-file hashes.
 
+Performance links runs to settings through `ActualHashes`. `RunEvidence` groups runs by scenario name, prefers a finished in-game run over a telemetry check and exposes FPS only for FLAT runs with imported frames. The Graphics module, the Next flight details and the apply review use the same functions.
+
+## Shell
+
+`MainWindow` hosts two modules and the Next flight line. `GameFiles.cs` reads the game files, finds the saved revisions with equal hashes and drives the read-only view and the preset list. The editor draft lives beside that state and is replaced only by opening a preset, loading a copy, saving, discarding or deleting. The console checks every three seconds whether Elite is running and rereads the files when that changes, when the window is activated and on request.
+
 ## Release
 
 `build.ps1 -Publish` tests, builds and publishes a self-contained x64 package. Runtime/native extraction is handled by .NET single-file deployment. Packaging includes runtime legal notices, documentation and a per-user install script. Application data is outside installation and source folders. Updating binaries leaves profiles and benchmark history in place.

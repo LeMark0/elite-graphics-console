@@ -1,8 +1,12 @@
-# Elite Graphics Console
+# Elite Console
 
 A Windows desktop graphics profile manager for Elite Dangerous Odyssey, with a cockpit-inspired interface and a local performance notebook. Designed for VR through Virtual Desktop / OpenComposite / VDXR and for flat-screen play. SteamVR is not required.
 
-![Elite Graphics Console settings view with preset library, editable graphics values, and setting descriptions](docs/images/settings.png)
+![Graphics module: the read-only game files, the preset list, and a preset compared with the game files](docs/images/graphics.png)
+
+![Performance module: past runs of two presets side by side, by scenario](docs/images/performance.png)
+
+Screens show generated sample data.
 
 ## Install and start
 
@@ -10,26 +14,37 @@ Download the Windows x64 ZIP from this repository's [releases](https://github.co
 
 Public-readiness work ships in [small milestones](docs/PUBLIC-READINESS.md). Version 1.9.3 adds public-file privacy cleanup and current .NET 10 LTS servicing, retaining managed-file restrictions, target validation and transaction locking. Repository/release gates and general-user setup remain pending; this is not yet a general-user release. See [release details](docs/RELEASE-1.9.3.md) and [recovery instructions](docs/RELEASE-1.9.2.md).
 
+The program file, install folder, shortcut and data folder keep the earlier name, Elite Graphics Console, so an update finds your existing library.
+
 To install under your user account and create a desktop shortcut, run `Install.ps1` from the extracted folder. Installation does not change Elite's graphics files.
 
 Close Elite normally before the first launch. The app captures the existing graphics files byte for byte as a protected baseline, prepares a separate 4096 planet + galaxy candidate, and imports legacy VR/FLAT folders only when a legacy path has been explicitly configured. It never runs the batch file. Check **Paths** if installation discovery needs correcting.
 
 ## Everyday workflow
 
-1. Select a revision or **Load current settings**. **Settings** shows categorized editable rows; planet and galaxy textures resolve the selected tier from saved definitions and overrides.
-2. Edit a value inline (Enter or focus loss commits; Esc cancels), or use **More → Advanced XML editor**. **Update this preset** saves a revision; **Fork this preset** creates a new preset. Protected baselines are fork-only.
-3. Open **Compare** and select two or more presets. Each selected revision has its own column; amber cells differ from the first column. **Differences only** hides equal settings. The resolved view shows friendly quality labels and inferred effective planet/background values; **Raw XML / all overrides** includes older `.fxcfg` files and indexed duplicate elements. Collapse the preset picker for more table space. Selections are remembered. Formatting-only changes are omitted from this table; the apply preview still reports them.
-4. With Elite closed, choose **Apply** in the header and inspect the final diff. Apply uses the displayed values, including unsaved edits; creating or saving a preset is optional. **APPLIED** describes the game files; an asterisk separately marks unsaved preset changes. Verified backups are retained for **More → Restore previous apply**.
-5. Launch Elite through your usual route. This app does not launch a VR runtime or modify driver/mod configuration.
-6. Record matching benchmark runs before deciding whether a candidate improves the experience.
+1. Read the **Next flight** line. It names the preset whose files Elite reads at its next start, or says that no saved preset matches. **Details** lists the values and the past runs with those exact files.
+2. Open **Game files** to read every saved value without changing anything, or choose **Edit a copy** to open them as unsaved current settings. Open a preset to edit it. The **Game files** column shows what the game has now, with differences highlighted.
+3. Edit a value inline (Enter or focus loss commits; Esc cancels), or use **More → Advanced XML editor**. **Update this preset** saves a revision; **Fork this preset** creates a new preset. Protected baselines are fork-only. In the list, the highlight is the open preset, **Applied** means its files equal the game files, and unfinished work is named under the preset. **All**, **VR** and **Flat** only filter the list.
+4. Open **Compare** and select two or more presets. Each selected revision has its own column; amber cells differ from the first column. **Differences only** hides equal settings. The resolved view shows friendly quality labels and inferred effective planet/background values; **Raw XML / all overrides** includes older `.fxcfg` files and indexed duplicate elements. Collapse the preset picker for more table space. Selections are remembered. Formatting-only changes are omitted from this table; the apply preview still reports them.
+5. With Elite closed, choose **Apply** in the header and inspect the final diff and the past runs for both sides. Apply uses the displayed values, including unsaved edits; creating or saving a preset is optional. **APPLIED** describes the game files; an asterisk separately marks unsaved preset changes. Verified backups are retained for **More → Restore previous apply**.
+6. Launch Elite through your usual route. This app does not launch a VR runtime or modify driver/mod configuration.
+7. In **Performance**, record matching runs before deciding whether a candidate improves the experience.
 
 The hi-res candidate is **untested until flown**. It changes only planet/background texture sizes at the tiers selected by the saved environment quality. Existing dormant overrides and other custom values remain. Higher texture sizes may improve distant detail but do not fix render resolution, compression, terrain LOD or texture-streaming delays. Galaxy background changes are not assumed to be free of memory/loading cost.
 
 ## Performance recording
 
-**Benchmarks** records one whole-GPU NVIDIA sample per second: memory used, utilisation, temperature, graphics clock and power. Runs retain the selected revision ID, actual graphics file hashes, game build, hardware, timestamps, checkpoints and notes. `Ctrl+Shift+B` starts/stops a run; `Ctrl+Shift+M` adds a checkpoint. Buttons work if another app has reserved those hotkeys.
+**Performance** opens on **Compare runs**: two tested sets of files side by side, by scenario. Runs are linked by the file hashes saved with them, so an edited or newer revision has no runs until you record one. "Not run", "No GPU samples" and a telemetry check are shown as such, never as zero.
 
-Record Virtual Desktop quality, refresh rate, SSW mode/state, codec, bitrate, overlay readings and visual observations manually. GPU samples are not per-frame timings, process-specific VRAM, headset FPS or continuous SSW measurements. A run started without Elite is labelled as a telemetry check. Optional PresentMon CSV import is limited to FLAT runs; it reports Elite presentation intervals, average FPS, P95/P99 and intervals over 50 ms. See [the test protocol](docs/PERFORMANCE.md).
+### How a run is linked to a preset
+
+You name the scenario, start the capture and stop it. The console does not read the game journal, so it does not know where you are or when a flight begins. Use the same scenario name for the same route.
+
+When a capture starts, the console compares the game files on disk with your saved presets, byte for byte, and stores the file hashes with the run. If several presets have the same files, the run counts for each of them. If none matches, capture is off until you save or apply one. The match describes the files on disk at that moment. If you changed settings while Elite was running, it may still use older values. Restart Elite before recording.
+
+**Record** takes one whole-GPU NVIDIA sample per second: memory used, utilisation, temperature, graphics clock and power. Runs retain the selected revision ID, actual graphics file hashes, game build, hardware, timestamps, checkpoints and notes. `Ctrl+Shift+B` starts/stops a run; `Ctrl+Shift+M` adds a checkpoint. Buttons work if another app has reserved those hotkeys.
+
+Record Virtual Desktop quality, refresh rate, SSW mode/state, codec, bitrate, overlay readings and visual observations manually. GPU samples are not per-frame timings, process-specific VRAM, headset FPS or continuous SSW measurements. A run started without Elite is labelled as a telemetry check. A new run is linked to the saved preset that matches the game files. Optional PresentMon CSV import is limited to FLAT runs; it reports Elite presentation intervals, average FPS, P95/P99 and intervals over 50 ms. See [the test protocol](docs/PERFORMANCE.md).
 
 ## Data and limits
 
@@ -82,6 +97,6 @@ Version 1.5: Load current game settings opens an unsaved workspace and clears pr
 
 The single **Settings** surface replaces Configure and All settings. Search or choose a category, edit choices with the triangle controls/dropdown, and edit raw numeric/text values inline. The inspector shows readable saved/draft values, units, source and exact XML path. Known percentages use raw fractions in the editor (0.7 = 70%); this is stated in the inspector. Unknown fields remain available without invented enum labels. **Reset value** restores the captured value; **Discard changes** restores the entire draft exactly. Effective texture resets may retain an explicit override equal to the captured value.
 
-Pending invalid edits stay visible and block save/apply. Use Escape to cancel the active text edit. Applied status refers to saved game files, not measured runtime output. The sidebar **Load current settings** opens a transient workspace; **+** creates a preset from current files, game defaults or a saved preset. Maintenance actions are under **More** and **Library tools**. Comparisons, performance pages and dialogs share the terminal palette. Animations are deferred.
+Pending invalid edits stay visible and block save/apply. Use Escape to cancel the active text edit. Applied status refers to saved game files, not measured runtime output. **Game files → Edit a copy** opens the current settings as a transient workspace; **+** creates a preset from current files, game defaults or a saved preset. Maintenance actions are under **More** and **Library tools**. Comparisons, performance pages and dialogs share the terminal palette. Animations are deferred.
 
 Saving and applying show a before/after review. Save compares with the source preset or capture; Apply compares with current game files. Cancelling preserves your draft.

@@ -19,24 +19,9 @@ public partial class MainWindow
         foreach(var box in EditorCombos())box.SelectionChanged+=(_,_)=>RefreshDirty();
         foreach(var box in new[]{VsyncBox,LimitBox}){box.Checked+=(_,_)=>RefreshDirty();box.Unchecked+=(_,_)=>RefreshDirty();}
     }
-    void RefreshDirty()
-    {
-        if(loading||selected==null)return;
-        SettingsSearch.IsEnabled=CategoryBox.IsEnabled=InspectOlder.IsEnabled=InspectDefaults.IsEnabled=!InlinePending;
-        UpdateApplyHeader();var dirty=IsDirty;string? error=null;
-        try{if(!selected.Historical)_=Edited();}catch(Exception ex){error=ex.Message;}
-        var latest=!currentWorkspace&&store.Heads().Any(p=>p.Id==selected.Id);
-        SaveCurrentButton.Visibility=currentWorkspace?Visibility.Visible:Visibility.Collapsed;UpdatePresetButton.Visibility=ForkPresetButton.Visibility=currentWorkspace?Visibility.Collapsed:Visibility.Visible;DeletePresetButton.IsEnabled=!currentWorkspace;
-        UpdatePresetButton.IsEnabled=dirty&&!selected.Protected&&!selected.Historical&&latest&&error==null;
-        ForkPresetButton.IsEnabled=error==null;SaveCurrentButton.IsEnabled=error==null;DiscardButton.IsEnabled=dirty;
-        UpdatePresetButton.Visibility=!currentWorkspace&&dirty?Visibility.Visible:Visibility.Collapsed;DiscardButton.Visibility=dirty?Visibility.Visible:Visibility.Collapsed;
-        ProfileTitle.Text=selected.Name+(dirty?" *":"");
-        DirtyStatus.Text=error??(currentWorkspace?(dirty?"Unsaved changes — save as a preset to keep your edits.":""):dirty?(selected.Protected?"Protected baseline — fork to keep your changes.":!latest?"Earlier revision — fork to keep your changes.":"Unsaved changes — update this preset or fork a new one."):"");
-        HmdCard.Text=Short(HmdBox.Text)+"×";SsCard.Text=Short(SsBox.Text)+"×";
-        PlanetCard.Text=PlanetBox.SelectedItem?.ToString()??"Unknown";GalaxyCard.Text=GalaxyBox.SelectedItem?.ToString()??"Unknown";
-    }
+    void RefreshDirty(){if(!loading&&selected!=null)RenderHeader();}
     bool ConfirmLeave()=>!IsDirty||CreateUnsavedDialog().ShowDialog()==true;
-    void FinishSave(ProfileRevision profile){currentWorkspace=false;draftFiles=null;editorKey=EditorKey();filter="ALL";RefreshLibrary(profile.Id);MainTabs.SelectedItem=ConfigureTab;}
+    void FinishSave(ProfileRevision profile){currentWorkspace=false;draftFiles=null;editorKey=EditorKey();if(filter!="ALL"&&filter!=profile.Mode)filter="ALL";RefreshLibrary(profile.Id);MainTabs.SelectedItem=ConfigureTab;}
     void UpdatePreset_Click(object sender,RoutedEventArgs e)=>Guard(()=>{NoRecording();NeedSavedPreset();if(!IsDirty)return;var files=Edited();if(!ReviewSave(selectedFiles!,files,selected!.Name,(string)ModeBox.SelectedItem,NotesBox.Text,"SAVED REVISION",true))return;FinishSave(store.Update(selected!.Id,(string)ModeBox.SelectedItem,files,selectedDefinitions,selected.GameBuild,NotesBox.Text));});
     void ForkPreset_Click(object sender,RoutedEventArgs e)=>Guard(()=>{NoRecording();NeedSelection();var name=Prompt("Fork this preset","New preset name",selected!.Name+" Copy");if(name==null)return;var files=selected!.Historical?selectedFiles!:Edited();if(!ReviewSave(selectedFiles!,files,name,(string)ModeBox.SelectedItem,NotesBox.Text,"SOURCE PRESET"))return;FinishSave(store.Fork(name,(string)ModeBox.SelectedItem,files,selectedDefinitions,selected.GameBuild,NotesBox.Text,selected.Id,selected.Historical));});
     void DiscardPreset_Click(object sender,RoutedEventArgs e)=>Guard(()=>{NeedSelection();terminalRows=[];TerminalNotes.Text="";if(currentWorkspace){draftFiles=null;LoadDraftControls(selectedFiles!);NotesBox.Text="";editorKey=EditorKey();RefreshDirty();UpdateInventory();}else LoadProfile(selected!);});
@@ -46,7 +31,7 @@ public partial class MainWindow
         NeedSavedPreset();var window=Dialog("Preset history",720,460);var panel=new DockPanel{Margin=new Thickness(24)};window.Content=panel;
         var view=new Button{Content="View selected revision",HorizontalAlignment=HorizontalAlignment.Right};DockPanel.SetDock(view,Dock.Bottom);panel.Children.Add(view);
         var list=new ListBox{ItemsSource=store.History(selected!.Id),DisplayMemberPath="DisplayName"};panel.Children.Add(list);list.SelectedIndex=0;
-        view.Click+=(_,_)=>Guard(()=>{if(list.SelectedItem is not ProfileRevision revision||!ConfirmLeave())return;window.DialogResult=true;LoadProfile(revision);MainTabs.SelectedItem=ConfigureTab;});window.ShowDialog();
+        view.Click+=(_,_)=>Guard(()=>{if(list.SelectedItem is not ProfileRevision revision||!ConfirmLeave())return;window.DialogResult=true;LoadProfile(revision);});window.ShowDialog();
     });
     void LoadDraftControls(FileSet files)
     {

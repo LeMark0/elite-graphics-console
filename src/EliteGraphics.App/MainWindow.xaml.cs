@@ -20,6 +20,9 @@ public sealed class LocalSettings
     public AppPaths Paths { get; set; } = new();
     public string LastAppliedFingerprint { get; set; } = "";
     public List<string>? ComparisonIds { get; set; }
+    /// <summary>Set only when the applied values were exactly a saved revision.</summary>
+    public string? LastAppliedRevisionId { get; set; }
+    public string? LastModule { get; set; }
 }
 
 public partial class MainWindow : Window
@@ -29,23 +32,35 @@ public partial class MainWindow : Window
     string liveFingerprint="",filter="ALL";bool loading;GpuRecorder? recorder;BenchmarkRun? selectedRun;
     List<GpuSample> chartSamples=[];IntPtr handle;
     IReadOnlyList<SettingEntry> inventory=[];
-    string inventoryContext="";
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd,int id,uint modifiers,uint key);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd,int id);
-    static bool GameRunning()=>Process.GetProcessesByName("EliteDangerous64").Any()||Process.GetProcessesByName("EliteDangerous").Any();
+    static bool EliteProcessRunning()=>Process.GetProcessesByName("EliteDangerous64").Any()||Process.GetProcessesByName("EliteDangerous").Any();
+    readonly Func<bool> gameRunning;
+    bool GameRunning()=>gameRunning();
 
-    public MainWindow(string dataRoot)
+    public MainWindow(string dataRoot):this(dataRoot,EliteProcessRunning){}
+    internal MainWindow(string dataRoot,Func<bool> gameRunning)
     {
-        InitializeComponent();AppVersionText.Text="ELITE GRAPHICS CONSOLE  /  "+typeof(MainWindow).Assembly.GetName().Version!.ToString(3);foreach(var column in DiffGrid.Columns.OfType<DataGridTextColumn>())column.ElementStyle=(Style)FindResource("CellText");store=new ProfileStore(dataRoot);benchmarks=new BenchmarkStore(dataRoot);apply=new ApplyService(dataRoot,GameRunning);settingsFile=Path.Combine(dataRoot,"settings.json");
+        this.gameRunning=gameRunning;
+        InitializeComponent();AppVersionText.Text="ELITE CONSOLE  /  "+typeof(MainWindow).Assembly.GetName().Version!.ToString(3);foreach(var column in DiffGrid.Columns.OfType<DataGridTextColumn>())column.ElementStyle=(Style)FindResource("CellText");store=new ProfileStore(dataRoot);benchmarks=new BenchmarkStore(dataRoot);apply=new ApplyService(dataRoot,GameRunning);settingsFile=Path.Combine(dataRoot,"settings.json");
         settings=File.Exists(settingsFile)?JsonIO.Load<LocalSettings>(settingsFile):new LocalSettings();
         if(settings.Paths.Game.Length==0)settings.Paths.Game=DiscoverGame();
         ModeBox.ItemsSource=new[]{"VR","FLAT"};PlanetBox.ItemsSource=new[]{512,1024,2048,2560,4096};GalaxyBox.ItemsSource=new[]{512,1024,2048,2560,4096};
         EnvironmentBox.ItemsSource=new[]{"Low","Medium","High","Ultra"};TerrainBox.ItemsSource=new[]{"Low","Medium","High","Ultra","Ultra+"};AoBox.ItemsSource=new[]{"Off","Low","Medium","High"};VolumetricBox.ItemsSource=new[]{"Low","Medium","High","Ultra"};
-        Loaded+=(_,_)=>Guard(()=>{if(!store.HasRevisions&&Directory.Exists(settings.Paths.Graphics))Seed();RefreshLibrary();RefreshLive();RefreshRuns();if(apply.List().Any(x=>x.State=="Prepared"))StatusText.Text="An interrupted apply was found. Use Restore previous apply to recover before continuing.";});
+        Loaded+=(_,_)=>Start();
         SourceInitialized+=(_,_)=>{handle=new WindowInteropHelper(this).Handle;HwndSource.FromHwnd(handle)?.AddHook(HotkeyHook);var capture=RegisterHotKey(handle,1,0x4006,0x42);var marker=RegisterHotKey(handle,2,0x4006,0x4D);if(!capture||!marker)StatusText.Text="Some benchmark hotkeys are unavailable. Use the on-screen buttons.";};
-        Closing+=(_,e)=>{if(!ConfirmLeave()){e.Cancel=true;return;}recorder?.Dispose();UnregisterHotKey(handle,1);UnregisterHotKey(handle,2);};
+        Closing+=(_,e)=>{if(!ConfirmLeave()||!ConfirmRunNotes()){e.Cancel=true;return;}gameWatch.Stop();recorder?.Dispose();UnregisterHotKey(handle,1);UnregisterHotKey(handle,2);};
         Activated+=(_,_)=>{if(IsLoaded&&!loading)Guard(RefreshLive);};
-        WireEditor();MainTabs.SelectionChanged+=(_,e)=>{if(e.Source==MainTabs)Guard(UpdateInventory);};SaveSettings();
+        WireEditor();WireRunNotes();MainTabs.SelectionChanged+=(_,e)=>{if(e.Source==MainTabs)Guard(()=>{UpdateInventory();RenderHeader();});};PerformanceTabs.SelectionChanged+=(_,e)=>{if(e.Source==PerformanceTabs&&CompareRunsTab.IsSelected)Guard(RenderRunComparison);};SaveSettings();
+    }
+    void Start()
+    {
+        var waiting=false;
+        Guard(()=>{if(store.HasRevisions||!Directory.Exists(settings.Paths.Graphics))return;waiting=ReadGameRunning()!=false;if(!waiting)Seed();});
+        Guard(()=>RefreshRuns());Guard(()=>RefreshLibrary());unopened=true;RefreshLive();
+        Guard(()=>{ShowGameFiles();OpenModule(settings.LastModule==nameof(ConsoleModule.Performance)?ConsoleModule.Performance:ConsoleModule.Graphics);});
+        if(waiting)StatusText.Text="Exit Elite normally, then reopen this app to capture a protected baseline.";
+        WatchGame();
     }
     IntPtr HotkeyHook(IntPtr hwnd,int msg,IntPtr wParam,IntPtr lParam,ref bool handled)
     {
@@ -83,66 +98,61 @@ public partial class MainWindow : Window
         SaveSettings();
     }
     void SaveSettings()=>JsonIO.Save(settingsFile,settings);
-    void Guard(Action action){try{action();}catch(Exception ex){StatusText.Text=ex.Message;MessageBox.Show(this,ex.Message,"Elite Graphics Console",MessageBoxButton.OK,MessageBoxImage.Warning);}}
+    void Guard(Action action){try{action();}catch(Exception ex){StatusText.Text=ex.Message;MessageBox.Show(this,ex.Message,"Elite Console",MessageBoxButton.OK,MessageBoxImage.Warning);}}
     void NoRecording(){if(recorder!=null)throw new InvalidOperationException("Stop benchmark capture before changing graphics profiles.");}
     void NeedSelection(){if(selected==null||selectedFiles==null)throw new InvalidOperationException("Select a profile first.");}
+    /// <summary>Rebuilds the lists. The editor changes only when a preset is named, or when nothing is open yet.</summary>
     void RefreshLibrary(string? pick=null)
     {
-        loading=true;var all=store.List();var heads=store.Heads();var choice=pick??selected?.Id;ProfilesList.ItemsSource=heads.Where(x=>filter=="ALL"||x.Mode==filter).OrderByDescending(x=>x.Protected).ThenBy(x=>x.Historical).ThenBy(x=>x.Mode=="VR"?0:1).ThenByDescending(x=>x.Created).ToList();ComparePresets.ItemsSource=all.OrderByDescending(x=>x.Protected).ThenBy(x=>x.Historical).ThenByDescending(x=>x.Created).ToList();
-        var compareIds=settings.ComparisonIds??all.Where(x=>x.Mode=="VR"&&!x.Historical).OrderByDescending(x=>x.Protected).ThenByDescending(x=>x.Created).Take(4).Select(x=>x.Id).ToList(); foreach(var profile in all.Where(x=>compareIds.Contains(x.Id)))ComparePresets.SelectedItems.Add(profile); loading=false;
-        ProfilesList.SelectedItem=((IEnumerable<ProfileRevision>)ProfilesList.ItemsSource).FirstOrDefault(x=>x.Id==choice)??((IEnumerable<ProfileRevision>)ProfilesList.ItemsSource).FirstOrDefault(x=>x.Protected)??((IEnumerable<ProfileRevision>)ProfilesList.ItemsSource).FirstOrDefault();
+        loading=true;
+        revisions=store.List();identities=revisions.ToDictionary(x=>x.Id,store.Identity);
+        heads=store.Heads().OrderByDescending(x=>x.Protected).ThenBy(x=>x.Historical).ThenBy(x=>x.Mode=="VR"?0:1).ThenByDescending(x=>x.Created).ToArray();
+        presetRows=heads.Select(x=>new PresetRow(x,IdentityOf(x))).ToArray();ShowPresetRows();
+        ComparePresets.ItemsSource=revisions.OrderByDescending(x=>x.Protected).ThenBy(x=>x.Historical).ThenByDescending(x=>x.Created).ToList();
+        var compareIds=settings.ComparisonIds??revisions.Where(x=>x.Mode=="VR"&&!x.Historical).OrderByDescending(x=>x.Protected).ThenByDescending(x=>x.Created).Take(4).Select(x=>x.Id).ToList(); foreach(var profile in revisions.Where(x=>compareIds.Contains(x.Id)))ComparePresets.SelectedItems.Add(profile);
+        loading=false;
+        if(checkedGameFiles!=null)matches=FindMatches(checkedGameFiles.Hashes());
+        var open=pick!=null?revisions.FirstOrDefault(x=>x.Id==pick):selected==null?heads.FirstOrDefault():null;
+        if(open==null){SyncSource();RenderHeader();}
+        else if(pick!=null)LoadProfile(open);
+        else try{LoadProfile(open);}catch(Exception ex){StatusText.Text=$"{open.DisplayName} could not be opened: {ex.Message}";SyncSource();RenderHeader();}
+        if(PerformanceModule.IsVisible)RenderRunComparison();
     }
-    FileSet? checkedGameFiles;
-    string checkedGameDetail="Not checked yet.";
-    void RefreshLive()
+    void ShowPresetRows()
     {
-        checkedGameFiles=null;
-        try
-        {
-            if(!Directory.Exists(settings.Paths.Graphics))throw new IOException("Graphics folder not found. Set it in Paths.");
-            checkedGameFiles=FileSet.Read(settings.Paths.Graphics);checkedGameFiles.Validate();liveFingerprint=checkedGameFiles.Fingerprint();
-            var drift=settings.LastAppliedFingerprint.Length>0&&settings.LastAppliedFingerprint!=liveFingerprint;
-            checkedGameDetail=(GameRunning()?"Elite is running — saved files may differ from the running session.":"Elite is closed — saved files will be used on next launch.")+(drift?" External changes detected.":"")+" Checked "+DateTime.Now.ToString("HH:mm:ss")+".";
-        }
-        catch(Exception ex){checkedGameFiles=null;checkedGameDetail="Unable to read saved game settings: "+ex.Message;}
-        UpdateApplyHeader();UpdateInventory();
-    }
-    void UpdateApplyHeader()
-    {
-        if(AppliedLabel==null)return;
-        FileSet? draft=null;string? error=null;
-        if(selected!=null)try{draft=Edited();}catch(Exception ex){error=ex.Message;}
-        var known=draft!=null&&checkedGameFiles!=null;
-        var same=known&&draft!.Fingerprint()==checkedGameFiles!.Fingerprint();
-        var dirty=IsDirty;
-        AppliedLabel.Text=error!=null?"FINISH EDITING":!known?"STATUS UNKNOWN":same?"APPLIED":"NOT APPLIED";
-        AppliedBadge.Background=new SolidColorBrush(same?Color.FromRgb(20,43,46):Color.FromRgb(52,34,15));
-        LiveStatus.Text=(error??(same?"The displayed values match the saved game settings.":known?"The displayed values are not applied. Apply writes them to the game; saving a preset is optional.":""))+(dirty?" Changes are not saved to a preset.":currentWorkspace?" No preset created.":"")+" "+checkedGameDetail;
-        HeaderApplyButton.IsEnabled=known&&!same&&error==null&&selected?.Historical==false;
-        HeaderApplyButton.Content="Apply";
-        HeaderApplyButton.ToolTip=error??(selected?.Historical==true?"Migrate this historical preset first.":same?"Saved game files already match the displayed values.":"Review and apply the displayed values with Elite closed. No preset is created or updated.");
+        ProfilesList.ItemsSource=presetRows.Where(x=>filter=="ALL"||x.Revision.Mode==filter).ToArray();
+        foreach(var button in new[]{FilterAll,FilterVr,FilterFlat})button.IsChecked=(string)button.Tag==filter;
     }
     void UpdateInventory()
     {
-        if(SettingsGrid==null||settings==null||InlinePending)return;
-        var live=false;
-        var files=selectedFiles; if(selected!=null&&!loading){try{files=Edited();}catch(ArgumentException){files=draftFiles??selectedFiles;}catch(InvalidDataException){files=draftFiles??selectedFiles;}catch(InvalidOperationException){files=draftFiles??selectedFiles;}}
-        if(files==null){terminalRows=[];inventory=[];inventoryContext="Select a preset.";FilterInventory();return;}
-        var definitions=live?settings.Paths.ReadDefinitions():selectedDefinitions;
-        inventory=SettingsInventory.Build(files,definitions,InspectOlder.IsChecked==true,InspectDefaults.IsChecked==true);
-        BuildTerminalRows(files);
-        inventoryContext=(live?"Current saved files (not unsaved game-menu values)":selected!.DisplayName+(IsDirty?" · Unsaved draft":""))+" · All controls shown; unavailable/missing menu values cannot be inferred.";
-        FilterInventory();
+        if(SettingsGrid==null||settings==null)return;
+        if(viewingGame)BuildGameRows();
+        if(InlinePending)
+        {
+            // Rebuilding the rows would drop the pending text, so only their game values follow the files.
+            foreach(var row in terminalRows)ShowGameValue(row);
+            if(viewingGame)ShowTerminalRows();else if(SettingsGrid.SelectedItem is TerminalSetting open)ShowSettingDetail(open);
+            return;
+        }
+        var files=selectedFiles;if(selected!=null&&!loading){try{files=Edited();}catch(ArgumentException){files=draftFiles??selectedFiles;}catch(InvalidDataException){files=draftFiles??selectedFiles;}catch(InvalidOperationException){files=draftFiles??selectedFiles;}}
+        if(files==null){terminalRows=[];inventory=[];ShowTerminalRows();return;}
+        inventory=SettingsInventory.Build(files,selectedDefinitions,InspectOlder.IsChecked==true,InspectDefaults.IsChecked==true);
+        BuildTerminalRows(files);ShowTerminalRows();
     }
-    void FilterInventory(){if(!InlinePending)ShowTerminalRows();}
+    void FilterInventory(){if(viewingGame||!InlinePending)ShowTerminalRows();}
     void SettingsSearch_Changed(object sender,TextChangedEventArgs e)=>FilterInventory();
     void InventoryOptions_Changed(object sender,RoutedEventArgs e)=>Guard(UpdateInventory);
-    void Profile_Selected(object sender,SelectionChangedEventArgs e){if(loading||ProfilesList.SelectedItem is not ProfileRevision p)return;Guard(()=>{if(!ConfirmLeave()){loading=true;ProfilesList.SelectedItem=currentWorkspace?null:selected;loading=false;return;}loading=true;ProfilesList.SelectedItem=((IEnumerable<ProfileRevision>)ProfilesList.ItemsSource).FirstOrDefault(item=>item.Id==p.Id);loading=false;LoadProfile(p);MainTabs.SelectedItem=ConfigureTab;});}
+    void Profile_Selected(object sender,SelectionChangedEventArgs e)
+    {
+        if(loading||ProfilesList.SelectedItem is not PresetRow row)return;
+        Guard(()=>{try{if(!currentWorkspace&&selected?.Id==row.Revision.Id)ShowEditor();else if(ConfirmLeave())LoadProfile(row.Revision);}finally{SyncSource();}});
+    }
     void LoadProfile(ProfileRevision profile,FileSet? current=null,byte[]? definitions=null)
     {
-        MainTabs.IsEnabled=true;loading=true;terminalRows=[];TerminalNotes.Text="";draftFiles=null;currentWorkspace=current!=null;selected=profile;selectedFiles=current??store.Files(profile.Id);selectedDefinitions=definitions??store.Definitions(profile.Id);
-        ProfileTitle.Text=profile.Name;ProfileSubtitle.Text=$"Revision {profile.Number:000} · {profile.Mode} · {profile.Created.ToLocalTime():dd MMM yyyy HH:mm} · {profile.GameBuild} · {(profile.Protected?"Protected original / edit a derivative":profile.Status)}";
-        if(currentWorkspace)ProfileSubtitle.Text="Current game settings · captured from saved files · not saved as a preset";
+        // Read and resolve first: a revision that cannot be edited must leave the open preset and its draft as they were.
+        var files=current??store.Files(profile.Id);var captured=definitions??store.Definitions(profile.Id);_=GraphicsModel.ActiveFile(files);
+        if(captured.Length>0)foreach(var (feature,_) in TextureFeatures)_=GraphicsModel.Texture(files,captured,feature);
+        viewingGame=unopened=false;ClearOutcome();loading=true;terminalRows=[];TerminalNotes.Text="";draftFiles=null;currentWorkspace=current!=null;selected=profile;selectedFiles=files;selectedDefinitions=captured;
         NameBox.Text=profile.Name;ModeBox.SelectedItem=profile.Mode;NotesBox.Text="";
         string Q(string field)=>GraphicsModel.Quality(selectedFiles,field);
         HmdBox.Text=Q("HMDRenderTargetMultiplier");SsBox.Text=Q("SSAAMultiplier");LodBox.Text=Q("LODDistanceScale");WorkBox.Text=Q("GpuSchedulerMultiplier");ShadowBox.Text=Q("DirectionalShadowQuality");SpotBox.Text=Q("SpotShadowQuality");
@@ -155,7 +165,7 @@ public partial class MainWindow : Window
         }
         else{PlanetCard.Text=GalaxyCard.Text="Unknown";PlanetSource.Text=GalaxySource.Text="Locate game definitions";PlanetBox.SelectedIndex=GalaxyBox.SelectedIndex=-1;}
         WarningsText.Text=string.Join("\n",GraphicsModel.Warnings(selectedFiles,selectedDefinitions))+"\n"+profile.Notes;
-        editorKey=EditorKey();loading=false;RefreshDirty();RefreshLive();UpdateComparison();
+        editorKey=EditorKey();loading=false;MainTabs.SelectedItem=ConfigureTab;SyncSource();RefreshLive();UpdateInventory();UpdateComparison();
     }
     static int ParseInt(string text)=>int.TryParse(text,NumberStyles.Integer,CultureInfo.InvariantCulture,out var n)?n:-1;
     static string Short(string text)=>double.TryParse(text,NumberStyles.Float,CultureInfo.InvariantCulture,out var n)?n.ToString("0.##",CultureInfo.InvariantCulture):text;
@@ -180,8 +190,8 @@ public partial class MainWindow : Window
         return data;
     }
     void Import_Click(object sender,RoutedEventArgs e)=>Guard(()=>{NoRecording();if(!ConfirmLeave())return;var dialog=new OpenFolderDialog{Title="Select a graphics folder containing Settings.xml"};if(dialog.ShowDialog(this)!=true)return;var path=dialog.FolderName;if(Directory.Exists(Path.Combine(path,"Graphics")))path=Path.Combine(path,"Graphics");var files=FileSet.Read(path);var mode=GraphicsModel.General(files,"StereoscopicMode")=="0"?"FLAT":"VR";var name=Prompt("Import historical settings","Profile name",mode+" Imported");if(name==null)return;if(!ReviewSave(new FileSet(),files,name,mode,"Imported file snapshot. Migrate before applying.","EMPTY SNAPSHOT",definitions:settings.Paths.ReadDefinitions()))return;var p=store.Save(name,mode,files,settings.Paths.ReadDefinitions(),"Unknown","Imported file snapshot. Migrate before applying.",historical:true);FinishSave(p);});
-    void Migrate_Click(object sender,RoutedEventArgs e)=>Guard(()=>{NoRecording();NeedSavedPreset();if(!ConfirmLeave())return;if(GameRunning())throw new InvalidOperationException("Close Elite before using its current files as a migration template.");var current=FileSet.Read(settings.Paths.Graphics);var files=GraphicsModel.Migrate(selectedFiles!,current);if(!ReviewSave(current,files,selected!.Mode+" Migrated candidate",selected.Mode,"Known older values copied onto the current schema. Fields introduced by the current version retain current values. Untested.","CURRENT GAME",definitions:settings.Paths.ReadDefinitions()))return;var p=store.Save(selected!.Mode+" Migrated candidate",selected.Mode,files,settings.Paths.ReadDefinitions(),settings.Paths.Build(),"Known older values copied onto the current schema. Fields introduced by the current version retain current values. Untested.",selected.Id);FinishSave(p);});
-    void Export_Click(object sender,RoutedEventArgs e)=>Guard(()=>{NeedSavedPreset();_=store.Files(selected!.Id);_=store.Definitions(selected.Id);var dialog=new SaveFileDialog{Title="Export this revision",FileName="elite-profile-"+selected.Id[..8]+".zip",Filter="ZIP archive|*.zip"};if(dialog.ShowDialog(this)!=true)return;ZipFile.CreateFromDirectory(Path.Combine(store.Profiles,selected.Id),dialog.FileName);StatusText.Text="Revision exported to "+dialog.FileName;});
+    void Migrate_Click(object sender,RoutedEventArgs e)=>Guard(()=>{NoRecording();NeedOpenPreset();if(!ConfirmLeave())return;if(GameRunning())throw new InvalidOperationException("Close Elite before using its current files as a migration template.");var current=FileSet.Read(settings.Paths.Graphics);var files=GraphicsModel.Migrate(selectedFiles!,current);if(!ReviewSave(current,files,selected!.Mode+" Migrated candidate",selected.Mode,"Known older values copied onto the current schema. Fields introduced by the current version retain current values. Untested.","CURRENT GAME",definitions:settings.Paths.ReadDefinitions()))return;var p=store.Save(selected!.Mode+" Migrated candidate",selected.Mode,files,settings.Paths.ReadDefinitions(),settings.Paths.Build(),"Known older values copied onto the current schema. Fields introduced by the current version retain current values. Untested.",selected.Id);FinishSave(p);});
+    void Export_Click(object sender,RoutedEventArgs e)=>Guard(()=>{NeedOpenPreset();_=store.Files(selected!.Id);_=store.Definitions(selected.Id);var dialog=new SaveFileDialog{Title="Export this revision",FileName="elite-profile-"+selected.Id[..8]+".zip",Filter="ZIP archive|*.zip"};if(dialog.ShowDialog(this)!=true)return;ZipFile.CreateFromDirectory(Path.Combine(store.Profiles,selected.Id),dialog.FileName);StatusText.Text="Revision exported to "+dialog.FileName;});
     void Apply_Click(object sender,RoutedEventArgs e)=>Guard(()=>
     {
         NoRecording();NeedSelection();if(selected!.Historical)throw new InvalidOperationException("Historical snapshots must be migrated first.");if(GameRunning())throw new InvalidOperationException("Close Elite Dangerous first.");
@@ -189,10 +199,13 @@ public partial class MainWindow : Window
         var current=FileSet.Read(settings.Paths.Graphics);var expected=current.Fingerprint();
         if(validated.Fingerprint()==expected){RefreshLive();StatusText.Text="The displayed values already match the saved game settings.";return;}
         var changes=ChangeReview.Between(current,validated);
-        if(!ReviewApply(changes))return;
-        apply.Apply(settings.Paths.Graphics,validated,expected,defs,settings.Paths.ReadDefinitions(),selected.GameBuild,settings.Paths.Build());settings.LastAppliedFingerprint=FileSet.Read(settings.Paths.Graphics).Fingerprint();SaveSettings();RefreshLive();RefreshDirty();StatusText.Text="Displayed settings applied and verified. No preset was created or updated. Restart Elite through your normal launch route.";
+        if(!ReviewApply(changes,current,validated))return;
+        NoRecording();
+        apply.Apply(settings.Paths.Graphics,validated,expected,defs,settings.Paths.ReadDefinitions(),selected.GameBuild,settings.Paths.Build());settings.LastAppliedFingerprint=FileSet.Read(settings.Paths.Graphics).Fingerprint();
+        settings.LastAppliedRevisionId=!currentWorkspace&&RunEvidence.SameFiles(selected.Hashes,validated.Hashes())?selected.Id:null;SaveSettings();RefreshLive();
+        justApplied=true;SetOutcome("Applied. Elite reads these files when it starts next.",restore:true);RenderHeader();StatusText.Text="Displayed settings applied and verified. No preset was created or updated.";
     });
-    void Restore_Click(object sender,RoutedEventArgs e)=>Guard(()=>{NoRecording();if(!Review("Restore previous graphics","Restore the exact saved files from the last apply. External edits to managed files will pause restoration rather than be overwritten.","Restore saved files"))return;if(apply.List().Any(x=>x.State=="Prepared"))apply.RecoverPending(settings.Paths.Graphics);else apply.RestorePrevious(settings.Paths.Graphics,FileSet.Read(settings.Paths.Graphics).Fingerprint());settings.LastAppliedFingerprint=FileSet.Read(settings.Paths.Graphics).Fingerprint();SaveSettings();RefreshLive();StatusText.Text="Previous graphics restored and verified.";});
+    void Restore_Click(object sender,RoutedEventArgs e)=>Guard(()=>{NoRecording();if(!Review("Restore previous graphics","Restore the exact saved files from the last apply. External edits to managed files will pause restoration rather than be overwritten.","Restore saved files"))return;if(apply.List().Any(x=>x.State=="Prepared"))apply.RecoverPending(settings.Paths.Graphics);else apply.RestorePrevious(settings.Paths.Graphics,FileSet.Read(settings.Paths.Graphics).Fingerprint());settings.LastAppliedFingerprint=FileSet.Read(settings.Paths.Graphics).Fingerprint();settings.LastAppliedRevisionId=null;SaveSettings();ClearOutcome();RefreshLive();justApplied=true;SetOutcome("Previous files restored. Your presets and unsaved changes are as they were.");RenderHeader();StatusText.Text="Previous graphics restored and verified.";});
     static string DiffText(IReadOnlyList<SettingDiff> differences)=>differences.Count==0?"No changes.":string.Join("\n\n",differences.Select(x=>$"{x.File}\n{x.Path}\n  {x.Before} → {x.After}"));
     void UpdateComparison()
     {
@@ -231,36 +244,46 @@ public partial class MainWindow : Window
         settings.ComparisonIds=ComparePresets.SelectedItems.Cast<ProfileRevision>().Select(x=>x.Id).ToList();SaveSettings();UpdateComparison();
     });
     void ClearComparisons_Click(object sender,RoutedEventArgs e)=>ComparePresets.SelectedItems.Clear();
-    void Filter_Click(object sender,RoutedEventArgs e){if(!ConfirmLeave())return;if(selected!=null&&!currentWorkspace)LoadProfile(selected);filter=((Button)sender).Tag.ToString()!;Guard(()=>RefreshLibrary());}
+    void Filter_Click(object sender,RoutedEventArgs e){filter=(string)((RadioButton)sender).Tag;loading=true;ShowPresetRows();loading=false;SyncSource();RenderHeader();}
     void Refresh_Click(object sender,RoutedEventArgs e)=>Guard(RefreshLive);
     void Paths_Click(object sender,RoutedEventArgs e)=>Guard(()=>
     {
         NoRecording();var window=Dialog("Installation paths",730,460);var stack=new StackPanel{Margin=new Thickness(24)};window.Content=stack;
         var boxes=new List<TextBox>();foreach(var pair in new[]{("Elite user Graphics folder",settings.Paths.Graphics),("Game product folder (contains GraphicsConfiguration.xml)",settings.Paths.Game),("Old switcher's presets folder (optional)",settings.Paths.Legacy)}){stack.Children.Add(new TextBlock{Text=pair.Item1});var box=new TextBox{Text=pair.Item2};boxes.Add(box);stack.Children.Add(box);}
-        stack.Children.Add(new TextBlock{Text="Saving paths does not move or change game files. Existing revisions retain their captured definitions.",Foreground=Brushes.LightSlateGray});var save=new Button{Content="Save paths",Margin=new Thickness(0,20,0,0),HorizontalAlignment=HorizontalAlignment.Right};save.Click+=(_,_)=>{if(!Directory.Exists(boxes[0].Text)||!File.Exists(Path.Combine(boxes[1].Text,"GraphicsConfiguration.xml"))){MessageBox.Show(window,"Select existing Graphics and game product directories.");return;}settings.Paths.Graphics=Path.GetFullPath(boxes[0].Text);settings.Paths.Game=Path.GetFullPath(boxes[1].Text);settings.Paths.Legacy=boxes[2].Text;settings.LastAppliedFingerprint="";SaveSettings();window.DialogResult=true;};stack.Children.Add(save);window.ShowDialog();RefreshLive();
+        stack.Children.Add(new TextBlock{Text="Saving paths does not move or change game files. Existing revisions retain their captured definitions.",Foreground=Brushes.LightSlateGray});var save=new Button{Content="Save paths",Margin=new Thickness(0,20,0,0),HorizontalAlignment=HorizontalAlignment.Right};save.Click+=(_,_)=>{if(!Directory.Exists(boxes[0].Text)||!File.Exists(Path.Combine(boxes[1].Text,"GraphicsConfiguration.xml"))){MessageBox.Show(window,"Select existing Graphics and game product directories.");return;}settings.Paths.Graphics=Path.GetFullPath(boxes[0].Text);settings.Paths.Game=Path.GetFullPath(boxes[1].Text);settings.Paths.Legacy=boxes[2].Text;settings.LastAppliedFingerprint="";settings.LastAppliedRevisionId=null;SaveSettings();window.DialogResult=true;};stack.Children.Add(save);window.ShowDialog();RefreshLive();
     });
     Window Dialog(string title,double width,double height)=>new(){Title=title,Owner=this,Width=width,Height=height,MinWidth=width,MinHeight=height,WindowStartupLocation=WindowStartupLocation.CenterOwner,ShowInTaskbar=false};
     string? Prompt(string title,string label,string value){var window=Dialog(title,540,235);var stack=new StackPanel{Margin=new Thickness(24)};window.Content=stack;stack.Children.Add(new TextBlock{Text=label});var box=new TextBox{Text=value};stack.Children.Add(box);var save=new Button{Content="Save",HorizontalAlignment=HorizontalAlignment.Right,IsDefault=true};save.Click+=(_,_)=>{if(!string.IsNullOrWhiteSpace(box.Text))window.DialogResult=true;};stack.Children.Add(save);return window.ShowDialog()==true?box.Text:null;}
     bool Review(string title,string text,string verb){var window=Dialog(title,900,660);var grid=new Grid{Margin=new Thickness(22)};grid.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});grid.RowDefinitions.Add(new(){Height=GridLength.Auto});window.Content=grid;var box=new TextBox{Text=text,IsReadOnly=true,VerticalContentAlignment=VerticalAlignment.Top,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,FontFamily=new FontFamily("Consolas")};grid.Children.Add(box);var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};Grid.SetRow(buttons,1);grid.Children.Add(buttons);var cancel=new Button{Content="Cancel",IsCancel=true};buttons.Children.Add(cancel);var go=new Button{Content=verb,Style=(Style)FindResource("Primary")};go.Click+=(_,_)=>window.DialogResult=true;buttons.Children.Add(go);return window.ShowDialog()==true;}
-    void RefreshRuns(string? id=null){var all=benchmarks.List();RunsList.ItemsSource=all;RunCompareBox.ItemsSource=all;RunsList.SelectedItem=all.FirstOrDefault(x=>x.Id==(id??selectedRun?.Id))??all.FirstOrDefault();}
+    void RefreshRuns(string? id=null)
+    {
+        ReadRuns();KeepRunNotes();var choice=id??selectedRun?.Id;
+        RunsList.ItemsSource=runs;RunCompareBox.ItemsSource=runs;RunsList.SelectedItem=runs.FirstOrDefault(x=>x.Id==choice)??runs.FirstOrDefault();
+        if(runsError.Length>0)StatusText.Text=runsError;
+        RenderHeader();if(PerformanceModule.IsVisible)RenderRunComparison();
+    }
     void Run_Selected(object sender,SelectionChangedEventArgs e)
     {
-        if(RunsList.SelectedItem is not BenchmarkRun run)return;Guard(()=>{selectedRun=run;ScenarioBox.Text=run.Scenario;RuntimeBox.Text=run.RuntimeNotes;OverlayBox.Text=run.OverlayObservations;VisualBox.Text=run.VisualNotes;chartSamples=benchmarks.Samples(run.Id);DrawChart();UpdateRunSummary();});
+        if(RunsList.SelectedItem is not BenchmarkRun run)return;Guard(()=>{KeepRunNotes();selectedRun=run;ShowRunNotes(run);RenderRecordTarget();chartSamples=benchmarks.Samples(run.Id);DrawChart();UpdateRunSummary();});
     }
     void ToggleRecording()
     {
         if(recorder!=null){var id=recorder.Run.Id;recorder.Dispose();recorder=null;RecordButton.Content="Start capture  Ctrl+Shift+B";RecordingText.Text="Capture saved. Add overlay observations and visual notes below.";RefreshRuns(id);return;}
-        NeedSavedPreset();var live=FileSet.Read(settings.Paths.Graphics);if(selected!.Hashes.Count!=live.Count||selected.Hashes.Any(x=>!live.TryGetValue(x.Key,out var b)||FileSet.Hash(b)!=x.Value))throw new InvalidOperationException("Selected revision does not match live graphics. Apply it with Elite closed, or capture the current files, before recording.");
-        var run=new BenchmarkRun{RevisionId=selected.Id,ProfileName=selected.DisplayName,Mode=selected.Mode,Scenario=ScenarioBox.Text,GameBuild=settings.Paths.Build(),ActualHashes=live.Hashes(),RuntimeNotes=RuntimeBox.Text,GameRunningAtStart=GameRunning()};
+        if(OwnedWindows.OfType<Window>().Any(x=>x.IsVisible)){StatusText.Text="Close the open dialog before starting a capture.";return;}
+        var live=FileSet.Read(settings.Paths.Graphics);if(checkedGameFiles==null||live.Fingerprint()!=liveFingerprint)RefreshLive();var revision=RecordingRevision(live.Hashes())??throw new InvalidOperationException("The game files match no saved preset. Save them as a preset, or apply one with Elite closed, before recording.");
+        var run=new BenchmarkRun{RevisionId=revision.Id,ProfileName=revision.DisplayName,Mode=revision.Mode,Scenario=ScenarioBox.Text,GameBuild=settings.Paths.Build(),ActualHashes=live.Hashes(),RuntimeNotes=RuntimeBox.Text,GameRunningAtStart=GameRunning()};
         var runtime=Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Khronos\OpenXR\1","ActiveRuntime",null) as string;run.RuntimeNotes+="\nWindows OpenXR registration at capture: "+(runtime??"Unknown")+" (registration alone does not prove runtime in use).";
         try{using var p=Process.Start(new ProcessStartInfo("nvidia-smi","--query-gpu=name,driver_version,memory.total --format=csv,noheader -i 0"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true});if(p!=null){if(p.WaitForExit(3000))run.Hardware=p.StandardOutput.ReadToEnd().Trim();else p.Kill();}}catch(System.ComponentModel.Win32Exception){}
-        recorder=new GpuRecorder(benchmarks,run);recorder.Sample+=sample=>Dispatcher.BeginInvoke(()=>{if(recorder!=null&&selectedRun?.Id==recorder.Run.Id){chartSamples.Add(sample);DrawChart();UpdateRunSummary();RecordingText.Text=$"RECORDING  {sample.Seconds:0}s  /  GPU {sample.Utilisation:0}%  /  {sample.MemoryMiB:0} MiB  /  Ctrl+Shift+M marks a checkpoint";}});recorder.Start();RefreshRuns(run.Id);RecordButton.Content="Stop capture  Ctrl+Shift+B";RecordingText.Text="Recording whole-GPU telemetry. "+(run.GameRunningAtStart?"Elite detected.":"Elite was not running at start; this is a telemetry check.");
+        recorder=new GpuRecorder(benchmarks,run);recorder.Sample+=sample=>Dispatcher.BeginInvoke(()=>{if(recorder!=null&&selectedRun?.Id==recorder.Run.Id){chartSamples.Add(sample);DrawChart();UpdateRunSummary();RecordingText.Text=$"RECORDING  {sample.Seconds:0}s  /  GPU {(sample.Utilisation is double load?load.ToString("0",CultureInfo.InvariantCulture)+"%":"load unknown")}  /  {(sample.MemoryMiB is double memory?RunEvidence.Memory(memory):"memory unknown")}  /  Ctrl+Shift+M marks a checkpoint";}});recorder.Start();
+        // The typed scenario and runtime belong to the new run, not to the run that was open.
+        if(selectedRun!=null){ScenarioBox.Text=selectedRun.Scenario;RuntimeBox.Text=selectedRun.RuntimeNotes;}
+        RefreshRuns(run.Id);RecordButton.Content="Stop capture  Ctrl+Shift+B";RecordingText.Text="Recording whole-GPU telemetry. "+(run.GameRunningAtStart?"Elite detected.":"Elite was not running at start; this is a telemetry check.");
     }
     void Record_Click(object sender,RoutedEventArgs e)=>Guard(ToggleRecording);
     void Mark_Click(object sender,RoutedEventArgs e)=>Guard(()=>{if(recorder==null)throw new InvalidOperationException("Start a capture first.");recorder.Marker("Checkpoint");StatusText.Text="Checkpoint recorded.";});
-    void SaveRun_Click(object sender,RoutedEventArgs e)=>Guard(()=>{if(selectedRun==null)throw new InvalidOperationException("Select a recorded run.");var run=recorder?.Run.Id==selectedRun.Id?recorder.Run:selectedRun;run.Scenario=ScenarioBox.Text;run.RuntimeNotes=RuntimeBox.Text;run.OverlayObservations=OverlayBox.Text;run.VisualNotes=VisualBox.Text;benchmarks.Save(run);RefreshRuns(run.Id);});
+    void SaveRun_Click(object sender,RoutedEventArgs e)=>Guard(()=>{if(selectedRun==null)throw new InvalidOperationException("Select a recorded run.");var run=recorder?.Run.Id==selectedRun.Id?recorder.Run:selectedRun;SaveRunNotes(run,TypedNotes);RefreshRuns(run.Id);});
     void Screenshot_Click(object sender,RoutedEventArgs e)=>Guard(()=>{if(selectedRun==null)throw new InvalidOperationException("Select a run first.");var dialog=new OpenFileDialog{Filter="Screenshots|*.png;*.jpg;*.jpeg"};if(dialog.ShowDialog(this)!=true)return;var folder=Path.Combine(benchmarks.Folder(selectedRun.Id),"screenshots");Directory.CreateDirectory(folder);File.Copy(dialog.FileName,Path.Combine(folder,Guid.NewGuid().ToString("N")+Path.GetExtension(dialog.FileName)));StatusText.Text="Screenshot attached to this run.";});
-    void ImportFrames_Click(object sender,RoutedEventArgs e)=>Guard(()=>{if(selectedRun==null)throw new InvalidOperationException("Select a FLAT run first.");if(recorder!=null)throw new InvalidOperationException("Stop capture before importing frame data.");var dialog=new OpenFileDialog{Filter="PresentMon CSV|*.csv"};if(dialog.ShowDialog(this)!=true)return;selectedRun.Frames=PresentMonImport.Read(dialog.FileName,selectedRun.Mode);File.Copy(dialog.FileName,Path.Combine(benchmarks.Folder(selectedRun.Id),"presentmon.csv"),true);benchmarks.Save(selectedRun);UpdateRunSummary();});
+    void ImportFrames_Click(object sender,RoutedEventArgs e)=>Guard(()=>{if(selectedRun==null)throw new InvalidOperationException("Select a FLAT run first.");if(recorder!=null)throw new InvalidOperationException("Stop capture before importing frame data.");var dialog=new OpenFileDialog{Filter="PresentMon CSV|*.csv"};var run=selectedRun;if(dialog.ShowDialog(this)!=true)return;if(recorder!=null||selectedRun!=run)throw new InvalidOperationException("The selected run changed while the file was being chosen. Select it again and import.");run.Frames=PresentMonImport.Read(dialog.FileName,run.Mode);File.Copy(dialog.FileName,Path.Combine(benchmarks.Folder(run.Id),"presentmon.csv"),true);benchmarks.Save(run);RefreshRuns(run.Id);});
     static double? Peak(IEnumerable<GpuSample> samples)=>samples.Where(x=>x.MemoryMiB.HasValue).Select(x=>x.MemoryMiB).DefaultIfEmpty(null).Max();
     void UpdateRunSummary()
     {

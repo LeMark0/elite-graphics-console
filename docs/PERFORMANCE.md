@@ -18,7 +18,7 @@ Use the same route with baseline A and candidate B, then reverse the order B/A. 
 
 ## Recording
 
-Select the revision matching live files. Enter the scenario and runtime settings in **Benchmarks**. Start capture with `Ctrl+Shift+B`, mark each phase with `Ctrl+Shift+M`, then stop with `Ctrl+Shift+B`. Checkpoints have elapsed seconds for matching observations to GPU samples. Finish the run notes and attach comparison screenshots if useful.
+Put a saved preset in the game files. Enter the scenario and runtime settings in **Performance → Record**. Use the same scenario name for the same route: runs are compared by that name. The console does not read the game journal. It links a run by comparing the files on disk with your saved presets, which does not prove what a running game has loaded. Start capture with `Ctrl+Shift+B`, mark each phase with `Ctrl+Shift+M`, then stop with `Ctrl+Shift+B`. Checkpoints have elapsed seconds for matching observations to GPU samples. Finish the run notes and attach comparison screenshots if useful.
 
 At each checkpoint, note VD's displayed game FPS/latency, SSW state and any hitches. Do not equate a reported display refresh rate with native game FPS when SSW generates frames. The refresh budget is `1000 / Hz` milliseconds per displayed frame (for example 13.89 ms at 72 Hz); a GPU utilisation percentage alone cannot establish whether that budget was met.
 

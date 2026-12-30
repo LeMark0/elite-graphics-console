@@ -40,10 +40,13 @@ internal static class UiTests
         void Assert(bool ok,string label){if(!ok)throw new Exception(label);Console.WriteLine("PASS "+label);passes++;}
         try
         {
-            window=new MainWindow(root);window.Show();Pump();
+            window=Open(root,()=>false);
             object? Call(string name,params object?[] args)=>typeof(MainWindow).GetMethod(name,BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,args);
             T Field<T>(string name)=>(T)typeof(MainWindow).GetField(name,BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(window)!;
-            Assert(Field<TextBlock>("AppVersionText").Text=="ELITE GRAPHICS CONSOLE  /  "+typeof(MainWindow).Assembly.GetName().Version!.ToString(3),"Status bar shows the running assembly version");
+            Assert(Field<TextBlock>("AppVersionText").Text=="ELITE CONSOLE  /  "+typeof(MainWindow).Assembly.GetName().Version!.ToString(3),"Status bar shows the running assembly version");
+            Assert(window.Title=="Elite Console"&&Visuals<TextBlock>(window).Any(x=>x.Text=="ELITE  /  CONSOLE")&&typeof(MainWindow).Assembly.GetName().Name=="EliteGraphicsConsole","The visible name is Elite Console and the program file keeps its name");
+            Assert(Field<TextBlock>("ProfileTitle").Text=="Game files"&&Field<ListBox>("ProfilesList").SelectedItem==null,"Launch shows the read-only game files, not an editor");
+            Field<ListBox>("ProfilesList").SelectedIndex=0;Pump();
             TerminalSetting Row(string name)=>Field<List<TerminalSetting>>("terminalRows").Single(r=>r.Entry.Setting==name);
             bool Commit(TerminalSetting row)=>(bool)Call("CommitInline",row)!;
             void QueueReview(bool accept)=>Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
@@ -80,7 +83,7 @@ internal static class UiTests
             var more=Visuals<Menu>(window).Single().Items.OfType<MenuItem>().Single();more.IsSubmenuOpen=true;Pump();
             var popup=(Popup)more.Template.FindName("PART_Popup",more);Assert(popup.IsOpen&&more.Items.OfType<MenuItem>().Count()==5,"Terminal menu opens with all maintenance actions");
             CaptureElement((FrameworkElement)popup.Child,Path.Combine(root,"more-menu.png"));more.IsSubmenuOpen=false;Pump();
-            var settingsGrid=Field<DataGrid>("SettingsGrid");Assert(settingsGrid.Columns.Select(c=>c.Header.ToString()).SequenceEqual(new[]{"SETTING","VALUE"})&&settingsGrid.Columns.Sum(c=>c.ActualWidth)<=settingsGrid.ActualWidth,"Setting and value columns fit minimum window width");
+            var settingsGrid=Field<DataGrid>("SettingsGrid");Assert(settingsGrid.Columns.Select(c=>c.Header.ToString()).SequenceEqual(new[]{"SETTING","GAME FILES","EDITOR"})&&settingsGrid.Columns.Sum(c=>c.ActualWidth)<=settingsGrid.ActualWidth,"Setting, game and editor columns fit minimum window width");
             var labelRow=Field<List<TerminalSetting>>("terminalRows").Single(r=>r.Entry.Path.Contains("LocalisationName"));
             Assert(!labelRow.Editable&&labelRow.ReferenceVisibility==Visibility.Visible&&labelRow.TextVisibility==Visibility.Collapsed&&labelRow.Entry.DisplayValue=="Ultra","Localisation metadata displays a readable read-only value");
             Field<TextBox>("SettingsSearch").Text="spatial upscaling";Pump();
@@ -89,7 +92,7 @@ internal static class UiTests
             Field<TextBox>("SettingsSearch").Text="";Pump();
             Field<TextBox>("SettingsSearch").Text="Visible star count";Pump();Capture(window,Path.Combine(root,"star-count.png"),1120,760);Field<TextBox>("SettingsSearch").Text="";Pump();
             var tabs=Field<TabControl>("MainTabs");tabs.SelectedIndex=2;Pump();Capture(window,Path.Combine(root,"compare.png"),1440,940);
-            var review=(Window)Call("CreateApplyReview",ChangeReview.Between(files,draft))!;review.Show();Pump();Capture(review,Path.Combine(root,"apply-review.png"),1040,650);review.Close();
+            var review=(Window)Call("CreateApplyReview",ChangeReview.Between(files,draft),files,draft)!;review.Show();Pump();Capture(review,Path.Combine(root,"apply-review.png"),1040,650);review.Close();
             QueueReview(false);Call("Apply_Click",window,new RoutedEventArgs());Assert(FileSet.Read(graphics).Fingerprint()==files.Fingerprint(),"Cancelling apply review leaves game files unchanged");
             Call("LoadCurrentState");Assert(Field<ListBox>("ProfilesList").SelectedItem==null&&Field<Button>("SaveCurrentButton").Visibility==Visibility.Visible,"Load current clears selection and offers save immediately");
             Assert(store.Heads().Count==1&&store.List().Count==2,"Load current creates no revision");
@@ -139,20 +142,35 @@ internal static class UiTests
             Call("LoadProfile",original,null,null);
         }
         catch(Exception ex){failures++;Console.WriteLine("FAIL "+(ex.InnerException??ex));}
-        finally{if(window!=null){typeof(MainWindow).GetField("terminalRows",BindingFlags.Instance|BindingFlags.NonPublic)?.SetValue(window,new List<TerminalSetting>());window.Hide();}app.Shutdown();}
+        finally{if(window!=null)Abandon(window);}
+        foreach(var (name,journey) in Journeys.All)
+            try{journey(new Journeys(Path.Combine(root,name),Assert));}
+            catch(Exception ex){failures++;Console.WriteLine($"FAIL {name}: "+(ex.InnerException??ex));}
+        app.Shutdown();
         Console.WriteLine($"{passes} checks passed; {failures} failed. Artifacts: {root}");return failures==0?0:1;
     }
-    static void Pump()
+    internal static MainWindow Open(string root,Func<bool> running)
+    {
+        var window=(MainWindow)Activator.CreateInstance(typeof(MainWindow),BindingFlags.Instance|BindingFlags.NonPublic,null,[root,running],null)!;window.Show();Pump();return window;
+    }
+    /// <summary>Closes without the leave dialogs, so a failed journey cannot hang the run.</summary>
+    internal static void Abandon(MainWindow window)
+    {
+        typeof(MainWindow).GetField("terminalRows",BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(window,new List<TerminalSetting>());
+        ((DispatcherTimer)typeof(MainWindow).GetField("gameWatch",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(window)!).Stop();window.Hide();
+    }
+    internal static void Pump()
     {
         var frame=new DispatcherFrame();Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>frame.Continue=false));Dispatcher.PushFrame(frame);
     }
-    static void Capture(Window window,string path,int width,int height)
+    internal static void Capture(Window window,string path,int width,int height)
     {
         window.Width=width;window.Height=height;window.UpdateLayout();Pump();
-        var surface=window;var bitmap=new RenderTargetBitmap((int)surface.ActualWidth,(int)surface.ActualHeight,96,96,PixelFormats.Pbgra32);bitmap.Render(surface);
+        // The window chrome is not part of the visual, so size the image to the content.
+        var content=(FrameworkElement)window.Content;var bitmap=new RenderTargetBitmap((int)(content.ActualWidth+content.Margin.Left+content.Margin.Right),(int)(content.ActualHeight+content.Margin.Top+content.Margin.Bottom),96,96,PixelFormats.Pbgra32);bitmap.Render(window);
         var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using var stream=File.Create(path);encoder.Save(stream);
     }
-    static IEnumerable<T> Visuals<T>(DependencyObject root) where T:DependencyObject
+    internal static IEnumerable<T> Visuals<T>(DependencyObject root) where T:DependencyObject
     {
         for(var i=0;i<VisualTreeHelper.GetChildrenCount(root);i++){var child=VisualTreeHelper.GetChild(root,i);if(child is T found)yield return found;foreach(var nested in Visuals<T>(child))yield return nested;}
     }
