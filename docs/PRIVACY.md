@@ -7,7 +7,8 @@ folder. Existing explicitly configured paths remain local and are preserved.
 Profiles, captured game definitions, benchmarks, transaction backups, local settings
 and diagnostic logs belong in the local library, not the repository or release ZIP.
 Before sharing a screenshot, inspect visible names, paths, timestamps and overlays.
-The README screenshot was explicitly supplied for publication. Repository ownership,
+The settings screenshot was explicitly supplied for publication. The other README images
+are rendered by the WPF tests from generated data. Repository ownership,
 project author attribution and source references are intentional public information.
 
 `tools/Check-PublicFiles.ps1` checks public text for common personal-path patterns and

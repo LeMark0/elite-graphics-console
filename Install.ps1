@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $sourceExe = Join-Path $PSScriptRoot 'EliteGraphicsConsole.exe'
 if (-not (Test-Path -LiteralPath $sourceExe)) { throw 'Extract the release ZIP first and run its Install.ps1.' }
-if (Get-Process -Name EliteGraphicsConsole -ErrorAction SilentlyContinue) { throw 'Close Elite Graphics Console before installing/updating.' }
+if (Get-Process -Name EliteGraphicsConsole -ErrorAction SilentlyContinue) { throw 'Close Elite Console before installing/updating.' }
 $target = Join-Path $env:LOCALAPPDATA 'Programs\Elite Graphics Console'
 if ([IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\') -eq [IO.Path]::GetFullPath($target).TrimEnd('\')) { throw 'Run the installer from the extracted release folder.' }
 New-Item -ItemType Directory -Path $target -Force | Out-Null
