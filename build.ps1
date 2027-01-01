@@ -21,7 +21,7 @@ try {
         New-Item -ItemType Directory -Path $package -Force | Out-Null
         & $DotnetPath publish src/EliteGraphics.App/EliteGraphics.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o $package
         if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
-        Copy-Item -LiteralPath README.md, THIRD-PARTY-NOTICES.md, Install.ps1 -Destination $package
+        Copy-Item -LiteralPath README.md, THIRD-PARTY-NOTICES.md, Install.ps1, src/EliteGraphics.App/Fonts/Play-OFL.txt -Destination $package
         Copy-Item -LiteralPath docs -Destination $package -Recurse
         # Read exact restored pack versions/locations, including portable SDK NuGet caches.
         $assets = Get-Content src/EliteGraphics.App/obj/project.assets.json -Raw | ConvertFrom-Json

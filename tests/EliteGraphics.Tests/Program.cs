@@ -22,6 +22,7 @@ if(args.Length==3&&args[0]=="--hold-transaction")
     });
     return 0;
 }
+if(CockpitTests.Child(args))return 0;
 var tests=new List<(string Name,Action Run)>();
 void Test(string name,Action action)=>tests.Add((name,action));
 
@@ -244,5 +245,6 @@ Test("Junction ancestors in targets and libraries are rejected",()=>{
     Throws(()=>new ApplyService(linked,()=>false));Throws(()=>GraphicsTarget.ValidateDirectory(Path.Combine(linked,"Frontier Developments","Elite Dangerous","Options","Graphics")));
     Assert(!Directory.Exists(Path.Combine(real,"transactions")));
 });
-int failures=0;foreach(var (name,action) in tests){try{action();Console.WriteLine("PASS "+name);}catch(Exception e){failures++;Console.WriteLine("FAIL "+name+" — "+e.Message);}}
-Console.WriteLine($"{tests.Count-failures}/{tests.Count} tests passed. Isolated fixtures: {root}");return failures==0?0:1;
+CockpitTests.Register(Test);
+int failures=0,skipped=0;foreach(var (name,action) in tests){try{action();Console.WriteLine("PASS "+name);}catch(CockpitTests.Skipped e){skipped++;Console.WriteLine("SKIP "+name+" — "+e.Message);}catch(Exception e){failures++;Console.WriteLine("FAIL "+name+" — "+e.Message);}}
+Console.WriteLine($"{tests.Count-failures-skipped}/{tests.Count} tests passed{(skipped>0?$", {skipped} skipped":"")}. Isolated fixtures: {root}");return failures==0?0:1;

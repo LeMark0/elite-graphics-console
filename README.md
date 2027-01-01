@@ -1,8 +1,12 @@
 # Elite Console
 
-A Windows desktop graphics profile manager for Elite Dangerous Odyssey, with a cockpit-inspired interface and a local performance notebook. Designed for VR through Virtual Desktop / OpenComposite / VDXR and for flat-screen play. SteamVR is not required.
+A Windows desktop graphics profile manager for Elite Dangerous Odyssey, with a cockpit-inspired interface, switch panel profiles and a local performance notebook. Designed for VR through Virtual Desktop / OpenComposite / VDXR and for flat-screen play. SteamVR is not required.
+
+![Dashboard: one tile per module, with the settings, switches and runs of the next flight](docs/images/dashboard.png)
 
 ![Graphics module: the read-only game files, the preset list, and a preset compared with the game files](docs/images/graphics.png)
+
+![Cockpit module: the switch panel, and COWL set to deploy and retract the cargo scoop](docs/images/cockpit.png)
 
 ![Performance module: past runs of two presets side by side, by scenario](docs/images/performance.png)
 
@@ -32,6 +36,30 @@ Close Elite normally before the first launch. The app captures the existing grap
 
 The hi-res candidate is **untested until flown**. It changes only planet/background texture sizes at the tiers selected by the saved environment quality. Existing dormant overrides and other custom values remain. Higher texture sizes may improve distant detail but do not fix render resolution, compression, terrain LOD or texture-streaming delays. Galaxy background changes are not assumed to be free of memory/loading cost.
 
+## Dashboard
+
+Select the **Next flight** line, or the app name, to open the dashboard: what is in the game files, what the switches will do, the latest run with these settings, and anything that needs you. Each tile opens its module and changes nothing. Untick **Open the last section on startup** to start here every time.
+
+## Cockpit: a switch panel for Elite
+
+**Cockpit** sets up a Logitech / Saitek switch panel (PZ55) without a separate mapper. You can prepare profiles with nothing connected.
+
+1. Create a profile and select a switch on the panel drawing.
+2. Choose an action. Search takes its name, some Russian words or Elite's own ID.
+3. Check what up and down do. **Presses** and **Sent as** can be changed.
+4. **Try it** on a practice ship. Practice reaches neither Elite nor your profile.
+5. Save it, or reset this change only.
+
+**Use in flight** has four steps: apply the profile, set up Elite, check each key or button in Elite, then turn the switches on. They are off at every start, and **Stop switches** is on every screen.
+
+- **Only when needed** compares the switch with what the ship reports and presses only when they differ. If the ship has not reported, nothing is pressed. If you change something on the ship, move the switch to match. That sends nothing.
+- A switch sends one key or chord, or one joystick button through vJoy, a virtual joystick driver that you install yourself. vJoy is optional.
+- For Elite, the app writes a separate copy of your active preset and fills secondary slots there. Your own preset is not changed. You select the copy in Elite under Options, Controls. A preset Elite uses is never changed, so a later change goes into the next copy. The latest write can be undone until you select it.
+- If a key or button does not come up, the app names it, keeps **Let go again** on every screen and stays off until it is up.
+- Close other mappers first. The switches stop when a known one starts.
+
+This part has been tested with pretend devices only, not yet with a real panel in the game. Read the [limits](docs/adr/021-cockpit-module.md#limits) before you use it.
+
 ## Performance recording
 
 **Performance** opens on **Compare runs**: two tested sets of files side by side, by scenario. Runs are linked by the file hashes saved with them, so an edited or newer revision has no runs until you record one. "Not run", "No GPU samples" and a telemetry check are shown as such, never as zero.
@@ -48,7 +76,7 @@ Record Virtual Desktop quality, refresh rate, SSW mode/state, codec, bitrate, ov
 
 ## Data and limits
 
-- Data lives in `%LOCALAPPDATA%\EliteGraphicsConsole`: `profiles`, `benchmarks`, `transactions`, and local `settings.json`. Back up this whole folder. None of it is automatically uploaded to GitHub.
+- Data lives in `%LOCALAPPDATA%\EliteGraphicsConsole`: `profiles`, `benchmarks`, `transactions`, `cockpit`, and local `settings.json`. Back up this whole folder. None of it is automatically uploaded to GitHub.
 - Revisions are immutable through the app and checked with SHA-256. These checks detect file changes, not malicious alteration of both data and metadata.
 - The highest saved Custom schema is the **inferred** active preset, not live engine verification. Conflicting duplicate texture overrides are reported as ambiguous. Checkerboard precedence remains unverified when files disagree.
 - v1 edits Custom presets. Saved built-in presets need conversion to Custom in Elite before capture. Older imported snapshots require migration onto current settings before apply.

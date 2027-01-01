@@ -10,12 +10,14 @@ using EliteGraphics.App;
 using EliteGraphics.Core;
 
 /// <summary>Pilot journeys over a generated library. Every name, value and run is synthetic.</summary>
-internal sealed class Journeys
+internal sealed partial class Journeys
 {
     public static readonly (string Name,Action<Journeys> Run)[] All=
     [
         ("orient",x=>x.Orient()),("draft",x=>x.KeepDraft()),("outside",x=>x.OutsideChange()),("evidence",x=>x.Evidence()),
-        ("compare",x=>x.CompareAndApply()),("notes",x=>x.RunNotes()),("builtin",x=>x.BuiltInPreset()),("damaged",x=>x.DamagedDefinitions()),("first",x=>x.FirstLaunchBesideGame()),("measured",x=>x.MeasuredFiles()),("link",x=>x.RecordingLink()),("trouble",x=>x.Trouble()),("empty",x=>x.EmptyLibrary())
+        ("compare",x=>x.CompareAndApply()),("notes",x=>x.RunNotes()),("builtin",x=>x.BuiltInPreset()),("damaged",x=>x.DamagedDefinitions()),("first",x=>x.FirstLaunchBesideGame()),("measured",x=>x.MeasuredFiles()),("link",x=>x.RecordingLink()),("trouble",x=>x.Trouble()),("empty",x=>x.EmptyLibrary()),
+        ("cockpit",x=>x.CockpitAssign()),("cockpit-drafts",x=>x.CockpitDrafts()),("cockpit-offline",x=>x.CockpitOffline()),("cockpit-setup",x=>x.CockpitSetup()),("cockpit-flight",x=>x.CockpitFlying()),("type",x=>x.TypeAndNames()),
+        ("dash",x=>x.DashboardEmpty()),("dash-start",x=>x.DashboardStart()),("keep-stop",x=>x.KeepStop()),("two-vjoys",x=>x.TwoVJoys()),("ticks",x=>x.TicksDecide()),("setup-live",x=>x.SetupInFlight()),("dash-facts",x=>x.DashboardFacts()),("dash-flight",x=>x.DashboardFlight())
     ];
     static readonly byte[] Definitions=Encoding.UTF8.GetBytes("<GraphicsConfig>"+
         "<Environment>"+string.Concat(new[]{"Low","Medium","High","Ultra"}.Select((x,i)=>$"<{x}><LocalisationName>$QUALITY_{x.ToUpperInvariant()};</LocalisationName><Item><Feature>Planets</Feature><QualitySetting>{i}</QualitySetting></Item><Item><Feature>GalaxyBackground</Feature><QualitySetting>{i}</QualitySetting></Item></{x}>"))+"</Environment>"+
@@ -38,7 +40,7 @@ internal sealed class Journeys
         store.Update(store.Fork("VR Balanced","VR",Files("0.9",1,1,3),Definitions,"4.0.0-test","Synthetic").Id,"VR",Files("1.0",1,2,3),Definitions,"4.0.0-test","Synthetic");
         balanced=store.Heads().Single();quality=store.Fork("VR Quality","VR",Files("1.2",4,3,3),Definitions,"4.0.0-test","Synthetic");flat=store.Fork("Flat Ultra","FLAT",Files("1.0",4,3,0),Definitions,"4.0.0-test","Synthetic");
         Write(store.Files(balanced.Id));
-        JsonIO.Save(Path.Combine(root,"settings.json"),new LocalSettings{Paths=new AppPaths{Game=game,Graphics=graphics,Legacy=""}});
+        JsonIO.Save(Path.Combine(root,"settings.json"),new LocalSettings{LastModule="Graphics",Paths=new AppPaths{Game=game,Graphics=graphics,Legacy=""}});
     }
     static FileSet Files(string hmd,int aa,int tier,int stereo)=>new()
     {
@@ -69,10 +71,10 @@ internal sealed class Journeys
     string Shows(string name){var block=Get<TextBlock>(name);return new System.Windows.Documents.TextRange(block.ContentStart,block.ContentEnd).Text;}
     string Text(string name)=>Get<object>(name) is TextBlock block?block.Text:((System.Windows.Documents.Run)Get<object>(name)).Text;
     bool Shown(string name)=>Get<FrameworkElement>(name).IsVisible;
-    void Open(){window=UiTests.Open(root,()=>running);window.Width=1440;window.Height=940;UiTests.Pump();}
+    void Open(){window=UiTests.Open(root,()=>running||cockpit?.Running==true,cockpit==null?null:_=>cockpit.Ports);window.Width=1440;window.Height=940;UiTests.Pump();}
     void Close()=>UiTests.Abandon(window);
     void Click(string name){Get<ButtonBase>(name).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));UiTests.Pump();}
-    void Nav(string name){Get<RadioButton>(name).IsChecked=true;Click(name);}
+    void Nav(string name){Get<RadioButton>(name).IsChecked=true;Click(name);if(name=="CockpitNav"&&cockpit?.VJoyAnswering.IsSet!=false)Until(()=>Get<object?>("askedVJoy")==null);}
     void Select(string preset){var list=Get<ListBox>("ProfilesList");list.SelectedItem=list.Items.OfType<PresetRow>().Single(x=>x.Name==preset);UiTests.Pump();}
     PresetRow Preset(string name)=>Get<IReadOnlyList<PresetRow>>("presetRows").Single(x=>x.Name==name);
     PresetRow? Highlighted=>Get<ListBox>("ProfilesList").SelectedItem as PresetRow;
@@ -82,6 +84,9 @@ internal sealed class Journeys
     string GameFingerprint=>FileSet.Read(graphics).Fingerprint();
     void Shoot(string name)
     {
+        // Two places on one screen never say opposite things about Elite.
+        var words=UiTests.Visuals<TextBlock>(window).Where(x=>x.IsVisible).Select(x=>x.Text).ToArray();
+        assert(!(Text("FlightGame")=="Elite is closed"&&words.Any(x=>x.Contains("Close Elite first")||x.StartsWith("Elite is running")))&&!(Text("FlightGame")=="Elite is running"&&words.Any(x=>x=="Not running")),name+": one answer on whether Elite runs");
         UiTests.Capture(window,Path.Combine(root,name+".png"),1440,940);UiTests.Capture(window,Path.Combine(root,name+"-small.png"),1120,760);
         window.Width=1440;window.Height=940;UiTests.Pump();
     }
@@ -113,15 +118,14 @@ internal sealed class Journeys
         assert(Get<DataGrid>("SettingsGrid").Items.OfType<TerminalSetting>().Any(x=>x.Entry.Setting=="Planet texture size")&&Get<DataGrid>("SettingsGrid").Columns[1].Visibility==Visibility.Collapsed,"Search also works in the game files view");
         Get<TextBox>("SettingsSearch").Text="";
         window.Activate();Keyboard.Focus(Get<RadioButton>("GraphicsNav"));var order=new List<string>();
-        for(var i=0;i<6;i++){order.Add(((FrameworkElement)Keyboard.FocusedElement).Name);((FrameworkElement)Keyboard.FocusedElement).MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));}
-        assert(order.SequenceEqual(["GraphicsNav","PerformanceNav","PathsButton","CheckButton","FlightStrip","GameFilesButton"]),"Tab order follows the screen: "+string.Join(", ",order));
+        for(var i=0;i<7;i++){order.Add(((FrameworkElement)Keyboard.FocusedElement).Name);((FrameworkElement)Keyboard.FocusedElement).MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));}
+        assert(order.SequenceEqual(["GraphicsNav","CockpitNav","PerformanceNav","PathsButton","CheckButton","FlightStrip","GameFilesButton"]),"Tab order follows the screen: "+string.Join(", ",order));
         Keyboard.Focus(Get<Button>("FlightStrip"));Shoot("focus");
         Keyboard.Focus(Get<RadioButton>("FilterAll"));UiTests.Capture(window,Path.Combine(root,"focus-filter.png"),1440,940);var grid=Get<DataGrid>("SettingsGrid");grid.SelectedIndex=1;UiTests.Pump();Keyboard.Focus(UiTests.Visuals<DataGridCell>(grid).First(x=>x.DataContext==grid.SelectedItem));UiTests.Pump();
         assert(Keyboard.FocusedElement is DataGridCell,"The settings table takes keyboard focus");UiTests.Capture(window,Path.Combine(root,"focus-row.png"),1440,940);Keyboard.Focus(Get<TabItem>("ConfigureTab"));UiTests.Capture(window,Path.Combine(root,"focus-tab.png"),1440,940);
-        Click("FlightStrip");assert(Shown("FlightDetails")&&!Shown("GraphicsModule")&&Get<ItemsControl>("DetailsSettings").Items.Count==6&&Get<ItemsControl>("DetailsRuns").Items.Count==2,"Next flight opens its settings and runs");
-        Shoot("next-flight");
+        Click("FlightStrip");assert(Shown("FlightDetails")&&!Shown("GraphicsModule")&&Get<ItemsControl>("DetailsSettings").Items.Count==6&&Get<ItemsControl>("DetailsRuns").Items.Count==2,"The dashboard keeps the settings and the runs of the next flight");
         InputManager.Current.ProcessInput(new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(window)!,0,Key.Escape){RoutedEvent=Keyboard.PreviewKeyDownEvent});UiTests.Pump();
-        assert(!Shown("FlightDetails")&&Shown("GraphicsModule"),"Escape closes the details");
+        assert(!Shown("FlightDetails")&&Shown("GraphicsModule"),"Escape closes the dashboard");
         assert(GameFingerprint==before&&store.List().Select(x=>x.Id).SequenceEqual(saved),"Looking around writes no game file and no revision");
         store.Fork("VR Copy","VR",store.Files(balanced.Id),Definitions,"4.0.0-test","Synthetic");Call("RefreshLibrary",new object?[]{null});UiTests.Pump();
         assert(Preset("VR Copy").Applied=="Applied"&&Text("FlightNote").Contains("+1 with the same files"),"Two presets with the same files are both applied");
@@ -241,7 +245,7 @@ assert(Text("RecordTarget").Contains("so the run counts there too"),"The other p
         Nav("PerformanceNav");Close();Open();assert(Shown("PerformanceModule")&&Get<RadioButton>("PerformanceNav").IsChecked==true,"The console reopens on the last module");
         Get<TabControl>("PerformanceTabs").SelectedIndex=1;UiTests.Pump();Shoot("record");Get<TabControl>("PerformanceTabs").SelectedIndex=2;UiTests.Pump();Shoot("checklist");Close();
         var saved=JsonIO.Load<LocalSettings>(Path.Combine(root,"settings.json"));saved.LastModule="Retired";JsonIO.Save(Path.Combine(root,"settings.json"),saved);Open();
-        assert(Shown("GraphicsModule"),"An unknown saved module opens Graphics");Get<TabControl>("MainTabs").SelectedIndex=2;UiTests.Pump();Shoot("compare-presets");Close();
+        assert(Shown("FlightDetails"),"An unknown saved module opens the dashboard");Nav("GraphicsNav");Get<TabControl>("MainTabs").SelectedIndex=2;UiTests.Pump();Shoot("compare-presets");Close();
     }
 
     void RunNotes()

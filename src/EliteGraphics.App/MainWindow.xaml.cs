@@ -9,7 +9,9 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using EliteGraphics.App.Cockpit;
 using EliteGraphics.Core;
+using EliteGraphics.Core.Cockpit;
 using Microsoft.Win32;
 using Path = System.IO.Path;
 
@@ -23,11 +25,13 @@ public sealed class LocalSettings
     /// <summary>Set only when the applied values were exactly a saved revision.</summary>
     public string? LastAppliedRevisionId { get; set; }
     public string? LastModule { get; set; }
+    /// <summary>False opens the dashboard at every start. Files from before this choice read as true.</summary>
+    public bool OpenLastSection { get; set; } = true;
 }
 
 public partial class MainWindow : Window
 {
-    readonly ProfileStore store;readonly BenchmarkStore benchmarks;readonly ApplyService apply;readonly string settingsFile;
+    readonly ProfileStore store;readonly BenchmarkStore benchmarks;readonly ApplyService apply;readonly string settingsFile;readonly string dataFolder;readonly Func<string,CockpitPorts> cockpitPorts;
     LocalSettings settings;ProfileRevision? selected;FileSet? selectedFiles;byte[] selectedDefinitions=[];
     string liveFingerprint="",filter="ALL";bool loading;GpuRecorder? recorder;BenchmarkRun? selectedRun;
     List<GpuSample> chartSamples=[];IntPtr handle;
@@ -38,10 +42,10 @@ public partial class MainWindow : Window
     readonly Func<bool> gameRunning;
     bool GameRunning()=>gameRunning();
 
-    public MainWindow(string dataRoot):this(dataRoot,EliteProcessRunning){}
-    internal MainWindow(string dataRoot,Func<bool> gameRunning)
+    public MainWindow(string dataRoot):this(dataRoot,EliteProcessRunning,CockpitPorts.Windows){}
+    internal MainWindow(string dataRoot,Func<bool> gameRunning,Func<string,CockpitPorts>? cockpitPorts=null)
     {
-        this.gameRunning=gameRunning;
+        this.gameRunning=gameRunning;this.cockpitPorts=cockpitPorts??(_=>CockpitPorts.None);dataFolder=dataRoot;
         InitializeComponent();AppVersionText.Text="ELITE CONSOLE  /  "+typeof(MainWindow).Assembly.GetName().Version!.ToString(3);foreach(var column in DiffGrid.Columns.OfType<DataGridTextColumn>())column.ElementStyle=(Style)FindResource("CellText");store=new ProfileStore(dataRoot);benchmarks=new BenchmarkStore(dataRoot);apply=new ApplyService(dataRoot,GameRunning);settingsFile=Path.Combine(dataRoot,"settings.json");
         settings=File.Exists(settingsFile)?JsonIO.Load<LocalSettings>(settingsFile):new LocalSettings();
         if(settings.Paths.Game.Length==0)settings.Paths.Game=DiscoverGame();
@@ -49,16 +53,16 @@ public partial class MainWindow : Window
         EnvironmentBox.ItemsSource=new[]{"Low","Medium","High","Ultra"};TerrainBox.ItemsSource=new[]{"Low","Medium","High","Ultra","Ultra+"};AoBox.ItemsSource=new[]{"Off","Low","Medium","High"};VolumetricBox.ItemsSource=new[]{"Low","Medium","High","Ultra"};
         Loaded+=(_,_)=>Start();
         SourceInitialized+=(_,_)=>{handle=new WindowInteropHelper(this).Handle;HwndSource.FromHwnd(handle)?.AddHook(HotkeyHook);var capture=RegisterHotKey(handle,1,0x4006,0x42);var marker=RegisterHotKey(handle,2,0x4006,0x4D);if(!capture||!marker)StatusText.Text="Some benchmark hotkeys are unavailable. Use the on-screen buttons.";};
-        Closing+=(_,e)=>{if(!ConfirmLeave()||!ConfirmRunNotes()){e.Cancel=true;return;}gameWatch.Stop();recorder?.Dispose();UnregisterHotKey(handle,1);UnregisterHotKey(handle,2);};
-        Activated+=(_,_)=>{if(IsLoaded&&!loading)Guard(RefreshLive);};
+        Closing+=(_,e)=>{if(!ConfirmLeave()||!ConfirmRunNotes()||!ConfirmCockpitLeave()||!LetGoBeforeClosing()){e.Cancel=true;return;}closed=true;gameWatch.Stop();windowBeat.Stop();flight?.Dispose();recorder?.Dispose();UnregisterHotKey(handle,1);UnregisterHotKey(handle,2);};
+        Activated+=(_,_)=>{if(IsLoaded&&!loading){Guard(RefreshLive);if(CockpitModule.IsVisible)Guard(ReadCockpitSources);}};
         WireEditor();WireRunNotes();MainTabs.SelectionChanged+=(_,e)=>{if(e.Source==MainTabs)Guard(()=>{UpdateInventory();RenderHeader();});};PerformanceTabs.SelectionChanged+=(_,e)=>{if(e.Source==PerformanceTabs&&CompareRunsTab.IsSelected)Guard(RenderRunComparison);};SaveSettings();
     }
     void Start()
     {
         var waiting=false;
         Guard(()=>{if(store.HasRevisions||!Directory.Exists(settings.Paths.Graphics))return;waiting=ReadGameRunning()!=false;if(!waiting)Seed();});
-        Guard(()=>RefreshRuns());Guard(()=>RefreshLibrary());unopened=true;RefreshLive();
-        Guard(()=>{ShowGameFiles();OpenModule(settings.LastModule==nameof(ConsoleModule.Performance)?ConsoleModule.Performance:ConsoleModule.Graphics);});
+        Guard(()=>RefreshRuns());Guard(StartCockpit);Guard(()=>RefreshLibrary());unopened=true;RefreshLive();
+        Guard(OpenAtStart);
         if(waiting)StatusText.Text="Exit Elite normally, then reopen this app to capture a protected baseline.";
         WatchGame();
     }
@@ -224,7 +228,7 @@ public partial class MainWindow : Window
         {
             var value=new FrameworkElementFactory(typeof(TextBlock));value.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding($"Cells[{i}].Value"));
             var style=new Style(typeof(TextBlock));style.Setters.Add(new Setter(TextBlock.TextWrappingProperty,TextWrapping.Wrap));style.Setters.Add(new Setter(FrameworkElement.MarginProperty,new Thickness(10)));
-            var changed=new DataTrigger{Binding=new System.Windows.Data.Binding($"Cells[{i}].Different"),Value=true};changed.Setters.Add(new Setter(TextBlock.ForegroundProperty,new SolidColorBrush(Color.FromRgb(255,150,0))));changed.Setters.Add(new Setter(TextBlock.FontWeightProperty,FontWeights.SemiBold));style.Triggers.Add(changed);value.SetValue(FrameworkElement.StyleProperty,style);
+            var changed=new DataTrigger{Binding=new System.Windows.Data.Binding($"Cells[{i}].Different"),Value=true};changed.Setters.Add(new Setter(TextBlock.ForegroundProperty,new SolidColorBrush(Color.FromRgb(255,150,0))));style.Triggers.Add(changed);value.SetValue(FrameworkElement.StyleProperty,style);
             DiffGrid.Columns.Add(new DataGridTemplateColumn{Header=new TextBlock{Text=chosen[i].Name+"\n"+chosen[i].Mode+$" · r{chosen[i].Number:000} · "+chosen[i].Id[..6],TextWrapping=TextWrapping.Wrap,MaxWidth=190},Width=chosen.Count<=4?new DataGridLength(1,DataGridLengthUnitType.Star):new DataGridLength(205),MinWidth=160,CellTemplate=new DataTemplate{VisualTree=value}});
         }
         DiffGrid.ItemsSource=rows;
@@ -248,9 +252,9 @@ public partial class MainWindow : Window
     void Refresh_Click(object sender,RoutedEventArgs e)=>Guard(RefreshLive);
     void Paths_Click(object sender,RoutedEventArgs e)=>Guard(()=>
     {
-        NoRecording();var window=Dialog("Installation paths",730,460);var stack=new StackPanel{Margin=new Thickness(24)};window.Content=stack;
+        NoRecording();if(FlightIsLive){StatusText.Text=PathsWait;return;}var window=Dialog("Installation paths",730,460);var stack=new StackPanel{Margin=new Thickness(24)};window.Content=stack;
         var boxes=new List<TextBox>();foreach(var pair in new[]{("Elite user Graphics folder",settings.Paths.Graphics),("Game product folder (contains GraphicsConfiguration.xml)",settings.Paths.Game),("Old switcher's presets folder (optional)",settings.Paths.Legacy)}){stack.Children.Add(new TextBlock{Text=pair.Item1});var box=new TextBox{Text=pair.Item2};boxes.Add(box);stack.Children.Add(box);}
-        stack.Children.Add(new TextBlock{Text="Saving paths does not move or change game files. Existing revisions retain their captured definitions.",Foreground=Brushes.LightSlateGray});var save=new Button{Content="Save paths",Margin=new Thickness(0,20,0,0),HorizontalAlignment=HorizontalAlignment.Right};save.Click+=(_,_)=>{if(!Directory.Exists(boxes[0].Text)||!File.Exists(Path.Combine(boxes[1].Text,"GraphicsConfiguration.xml"))){MessageBox.Show(window,"Select existing Graphics and game product directories.");return;}settings.Paths.Graphics=Path.GetFullPath(boxes[0].Text);settings.Paths.Game=Path.GetFullPath(boxes[1].Text);settings.Paths.Legacy=boxes[2].Text;settings.LastAppliedFingerprint="";settings.LastAppliedRevisionId=null;SaveSettings();window.DialogResult=true;};stack.Children.Add(save);window.ShowDialog();RefreshLive();
+        stack.Children.Add(new TextBlock{Text="Saving paths does not move or change game files. Existing revisions retain their captured definitions.",Foreground=Brushes.LightSlateGray});var save=new Button{Content="Save paths",Margin=new Thickness(0,20,0,0),HorizontalAlignment=HorizontalAlignment.Right};save.Click+=(_,_)=>{if(!Directory.Exists(boxes[0].Text)||!File.Exists(Path.Combine(boxes[1].Text,"GraphicsConfiguration.xml"))){MessageBox.Show(window,"Select existing Graphics and game product directories.");return;}settings.Paths.Graphics=Path.GetFullPath(boxes[0].Text);settings.Paths.Game=Path.GetFullPath(boxes[1].Text);settings.Paths.Legacy=boxes[2].Text;settings.LastAppliedFingerprint="";settings.LastAppliedRevisionId=null;SaveSettings();window.DialogResult=true;};stack.Children.Add(save);if(window.ShowDialog()==true)ConnectCockpit();RefreshLive();
     });
     Window Dialog(string title,double width,double height)=>new(){Title=title,Owner=this,Width=width,Height=height,MinWidth=width,MinHeight=height,WindowStartupLocation=WindowStartupLocation.CenterOwner,ShowInTaskbar=false};
     string? Prompt(string title,string label,string value){var window=Dialog(title,540,235);var stack=new StackPanel{Margin=new Thickness(24)};window.Content=stack;stack.Children.Add(new TextBlock{Text=label});var box=new TextBox{Text=value};stack.Children.Add(box);var save=new Button{Content="Save",HorizontalAlignment=HorizontalAlignment.Right,IsDefault=true};save.Click+=(_,_)=>{if(!string.IsNullOrWhiteSpace(box.Text))window.DialogResult=true;};stack.Children.Add(save);return window.ShowDialog()==true?box.Text:null;}

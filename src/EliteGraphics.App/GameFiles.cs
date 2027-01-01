@@ -57,7 +57,7 @@ public partial class MainWindow
         var changed=key!=checkedKey;
         if(changed)
         {
-            evidenceKey="";ClearOutcome();
+            evidenceKey="";ClearOutcome();ReadGameEvidence();
             var files=checkedGameFiles==null?"unreadable":liveFingerprint;
             if(checkedFiles.Length>0)StatusText.Text=files==checkedFiles?definitionsError.Length>0?definitionsError:"Elite's definitions file was read again.":checkedGameFiles==null?"The game files can no longer be read.":"The game files changed. The values shown are the current ones.";
             checkedFiles=files;
@@ -68,6 +68,7 @@ public partial class MainWindow
         if(wasRunning!=null&&gameIsRunning!=wasRunning)StatusText.Text=GameState+(gameIsRunning==true?". Apply and Edit a copy wait until it is closed.":".");
         RenderHeader();
         if((changed||wasRunning!=gameIsRunning)&&PerformanceModule.IsVisible)RenderRunComparison();
+        if(wasRunning!=gameIsRunning&&flight!=null)CockpitModule.Flight.Reread();
     }
     /// <summary>Definitions that are damaged or cannot be read hide resolved values only. The saved values stay readable.</summary>
     void ReadInstalledDefinitions()

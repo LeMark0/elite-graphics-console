@@ -6,6 +6,7 @@ Verified 30 September 2026 against Microsoft's release metadata:
 |---|---|---|
 | .NET SDK | 10.0.401 | Build tool, selected by global.json |
 | .NET / Windows Desktop runtime | 10.0.12 | Included in the Windows x64 package |
+| Play typeface | Regular, SIL OFL 1.1 | Embedded in the program, see THIRD-PARTY-NOTICES |
 | Third-party NuGet packages | None | Projects reference only each other and framework components |
 
 .NET 10 is an LTS release supported until 14 November 2028 according to the

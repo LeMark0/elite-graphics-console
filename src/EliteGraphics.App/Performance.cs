@@ -33,6 +33,9 @@ public partial class MainWindow
     string runsError="",evidenceKey="",testedA="",testedB="",untested="";
     bool listingRuns;
     readonly Dictionary<string,double?> peaks=[];
+    /// <summary>Runs with the settings in the game files. Worked out when either is read, so a screen that shows them reads nothing.</summary>
+    IReadOnlyList<ScenarioEvidence> gameEvidence=[];
+    void ReadGameEvidence()=>gameEvidence=checkedGameFiles==null?[]:EvidenceFor(checkedGameFiles.Hashes());
     readonly Dictionary<string,RunNotes> runDrafts=[];
 
     void ReadRuns()
@@ -40,6 +43,7 @@ public partial class MainWindow
         evidenceKey="";
         try{runs=benchmarks.List();runsError="";}
         catch(Exception ex) when(ex is IOException or JsonException or InvalidDataException or UnauthorizedAccessException){runs=[];runsError="Run history could not be read: "+ex.Message;}
+        ReadGameEvidence();
     }
     double? PeakOf(BenchmarkRun run)
     {
