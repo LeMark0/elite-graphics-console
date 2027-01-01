@@ -6,6 +6,12 @@ folder. Existing explicitly configured paths remain local and are preserved.
 
 Profiles, captured game definitions, benchmarks, transaction backups, local settings
 and diagnostic logs belong in the local library, not the repository or release ZIP.
+Cockpit reads the active Elite preset, `Status.json` and the first and last lines of the
+newest journal, on this computer only. From the status and journal files it keeps the ship flags, the open panel
+and times in memory only. It stores no journal text and sends nothing over the network.
+Profiles, the applied profile, joystick numbers, confirmations and backups of the preset
+copy stay in the `cockpit` folder of the local library.
+
 Before sharing a screenshot, inspect visible names, paths, timestamps and overlays.
 The settings screenshot was explicitly supplied for publication. The other README images
 are rendered by the WPF tests from generated data. Repository ownership,

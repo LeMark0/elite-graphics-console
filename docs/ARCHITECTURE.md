@@ -24,7 +24,22 @@ Performance links runs to settings through `ActualHashes`. `RunEvidence` groups 
 
 ## Shell
 
-`MainWindow` hosts two modules and the Next flight line. `GameFiles.cs` reads the game files, finds the saved revisions with equal hashes and drives the read-only view and the preset list. The editor draft lives beside that state and is replaced only by opening a preset, loading a copy, saving, discarding or deleting. The console checks every three seconds whether Elite is running and rereads the files when that changes, when the window is activated and on request.
+`MainWindow` hosts three modules and the Next flight line. `GameFiles.cs` reads the game files, finds the saved revisions with equal hashes and drives the read-only view and the preset list. The editor draft lives beside that state and is replaced only by opening a preset, loading a copy, saving, discarding or deleting. The console checks every three seconds whether Elite is running and rereads the files when that changes, when the window is activated and on request.
+
+`Dashboard.cs` is the Next flight line opened up. It reads the state the modules already hold and has no timer, port or file access of its own. `OpenAtStart` picks the first screen from `LastModule` and `OpenLastSection`.
+
+## Cockpit
+
+`EliteGraphics.Core/Cockpit` decides, `EliteGraphics.App/Cockpit` shows and holds the wording. The core returns enums, IDs and numbers.
+
+- `Devices`, `Bindings`, `ActionCatalogue` and `Outputs`: the panel layout, a read-only view of the active ship preset, searchable actions, and the choice of key or joystick button with its conflicts.
+- `CockpitStore`: profiles, the applied copy, joystick numbers and confirmations under `cockpit` in the data folder. Writes are atomic. A damaged or newer file is reported and left alone.
+- `SwitchEngine`: what one movement asks for. Practice and flight use the same engine. Practice has no port, store or path.
+- `BindingsSetup`: writes, verifies and undoes the separate preset copy, never the preset Elite uses. It holds the ADR 015 target lock in the Bindings folder. Nothing else writes in Elite's folder from this module.
+- `CockpitFlight`: joins the panel, the ship and one output behind the gates of ADR 021. `Watch` only reads. `Use` is the only call that can send. All steps run under one lock, so a stop falls between two of them.
+- `Ports` and `WindowsPorts`: everything that touches Windows. Tests use pretend ports. `CockpitPorts.None` cannot send.
+
+`CockpitView` edits drafts, `FlightView` leads from a saved profile to switches that work. The window reads the latest flight snapshot; it does not keep its own copy.
 
 ## Release
 

@@ -10,13 +10,14 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using EliteGraphics.App;
 using EliteGraphics.Core;
+using EliteGraphics.Core.Cockpit;
 
 internal static class UiTests
 {
     [STAThread]
     static int Main()
     {
-        var root=Path.Combine(Path.GetTempPath(),"egc-ui-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
+        var root=Path.Combine(Path.GetTempPath(),"egc-ui-"+Guid.NewGuid().ToString("N")[..8]);Directory.CreateDirectory(root);
         var game=Path.Combine(root,"game");var graphics=Path.Combine(root,"Frontier Developments","Elite Dangerous","Options","Graphics");Directory.CreateDirectory(game);Directory.CreateDirectory(graphics);
         File.WriteAllText(Path.Combine(game,"VersionInfo.txt"),"{\"Version\":\"test\"}");
         var defs=Encoding.UTF8.GetBytes("<GraphicsConfig><Environment><Low><LocalisationName>L</LocalisationName><Item><Feature>Planets</Feature><QualitySetting>0</QualitySetting></Item><Item><Feature>GalaxyBackground</Feature><QualitySetting>0</QualitySetting></Item></Low></Environment><Planets><Low><TextureSize>1024</TextureSize></Low></Planets><GalaxyBackground><Low><TextureSize>1024</TextureSize></Low></GalaxyBackground><Terrain><Low><LocalisationName>L</LocalisationName></Low></Terrain><HBAO><Off><LocalisationName>O</LocalisationName></Off></HBAO><Volumetrics><Low><LocalisationName>L</LocalisationName></Low></Volumetrics></GraphicsConfig>");
@@ -33,7 +34,7 @@ internal static class UiTests
         overrideXml.Root!.Element("GUIColour")!.Element("Default")!.Add(new System.Xml.Linq.XElement("LocalisationName","$QUALITY_ULTRA$"));
         files["GraphicsConfigurationOverride.xml"]=XmlIO.Write(overrideXml);
         foreach(var(file,bytes)in files)File.WriteAllBytes(Path.Combine(graphics,file),bytes);
-        JsonIO.Save(Path.Combine(root,"settings.json"),new LocalSettings{Paths=new AppPaths{Game=game,Graphics=graphics,Legacy=""}});
+        JsonIO.Save(Path.Combine(root,"settings.json"),new LocalSettings{LastModule="Graphics",Paths=new AppPaths{Game=game,Graphics=graphics,Legacy=""}});
         var store=new ProfileStore(root);var original=store.Fork("VR FXAA + 4096","VR",files,defs,"test","UI fixture");
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};app.Resources=new ResourceDictionary{Source=new Uri("/EliteGraphicsConsole;component/TerminalTheme.xaml",UriKind.Relative)};
         MainWindow? window=null;int failures=0,passes=0;
@@ -149,15 +150,16 @@ internal static class UiTests
         app.Shutdown();
         Console.WriteLine($"{passes} checks passed; {failures} failed. Artifacts: {root}");return failures==0?0:1;
     }
-    internal static MainWindow Open(string root,Func<bool> running)
+    internal static MainWindow Open(string root,Func<bool> running,Func<string,CockpitPorts>? ports=null)
     {
-        var window=(MainWindow)Activator.CreateInstance(typeof(MainWindow),BindingFlags.Instance|BindingFlags.NonPublic,null,[root,running],null)!;window.Show();Pump();return window;
+        var window=(MainWindow)Activator.CreateInstance(typeof(MainWindow),BindingFlags.Instance|BindingFlags.NonPublic,null,[root,running,ports],null)!;window.Show();Pump();return window;
     }
     /// <summary>Closes without the leave dialogs, so a failed journey cannot hang the run.</summary>
     internal static void Abandon(MainWindow window)
     {
         typeof(MainWindow).GetField("terminalRows",BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(window,new List<TerminalSetting>());
-        ((DispatcherTimer)typeof(MainWindow).GetField("gameWatch",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(window)!).Stop();window.Hide();
+        ((DispatcherTimer)typeof(MainWindow).GetField("gameWatch",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(window)!).Stop();
+        ((CockpitFlight?)typeof(MainWindow).GetField("flight",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(window))?.Dispose();window.Hide();
     }
     internal static void Pump()
     {
@@ -165,9 +167,17 @@ internal static class UiTests
     }
     internal static void Capture(Window window,string path,int width,int height)
     {
+        // The real pointer may rest over the window and would light up whatever is under it.
+        var content=(FrameworkElement)window.Content;content.IsHitTestVisible=false;Mouse.Synchronize();
         window.Width=width;window.Height=height;window.UpdateLayout();Pump();
         // The window chrome is not part of the visual, so size the image to the content.
-        var content=(FrameworkElement)window.Content;var bitmap=new RenderTargetBitmap((int)(content.ActualWidth+content.Margin.Left+content.Margin.Right),(int)(content.ActualHeight+content.Margin.Top+content.Margin.Bottom),96,96,PixelFormats.Pbgra32);bitmap.Render(window);
+        var bitmap=new RenderTargetBitmap((int)(content.ActualWidth+content.Margin.Left+content.Margin.Right),(int)(content.ActualHeight+content.Margin.Top+content.Margin.Bottom),96,96,PixelFormats.Pbgra32);bitmap.Render(window);content.IsHitTestVisible=true;
+        var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using var stream=File.Create(path);encoder.Save(stream);
+    }
+    /// <summary>Draws the window as a display with a larger scale would.</summary>
+    internal static void Sharpen(Window window,string path,double scale)
+    {
+        var content=(FrameworkElement)window.Content;content.IsHitTestVisible=false;Mouse.Synchronize();Pump();var bitmap=new RenderTargetBitmap((int)(content.ActualWidth*scale),(int)(content.ActualHeight*scale),96*scale,96*scale,PixelFormats.Pbgra32);bitmap.Render(window);content.IsHitTestVisible=true;
         var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using var stream=File.Create(path);encoder.Save(stream);
     }
     internal static IEnumerable<T> Visuals<T>(DependencyObject root) where T:DependencyObject

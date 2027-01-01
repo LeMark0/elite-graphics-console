@@ -29,7 +29,7 @@ public partial class MainWindow
         panel.Children.Add(new TextBlock{Text=currentWorkspace?"You edited the loaded current game settings. These edits have not been saved as a preset.":$"You edited ‘{selected?.Name}’. These changes have not been saved to the preset.",Margin=new Thickness(0,0,0,10)});
         panel.Children.Add(new TextBlock{Text="Choose what to do before continuing. Discard removes only these unsaved app edits. Your game settings stay unchanged.",Style=(Style)FindResource("Muted"),Margin=new Thickness(0,0,0,18)});
         var name=new TextBox{Name="UnsavedPresetName",Text=currentWorkspace?"Current game settings":selected?.Name+" Copy"};
-        if(!update){panel.Children.Add(new TextBlock{Text="NEW PRESET NAME",Foreground=(Brush)FindResource("Amber"),FontSize=11});panel.Children.Add(name);}
+        if(!update){panel.Children.Add(new TextBlock{Text="NEW PRESET NAME",Foreground=(Brush)FindResource("Amber"),FontSize=12});panel.Children.Add(name);}
         var error=new TextBlock{Name="UnsavedSaveError",Foreground=new SolidColorBrush(Color.FromRgb(255,102,85)),Margin=new Thickness(0,0,0,12)};panel.Children.Add(error);
         var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};panel.Children.Add(actions);
         var keep=new Button{Name="KeepEditing",Content="Keep editing",IsCancel=true,IsDefault=true};actions.Children.Add(keep);

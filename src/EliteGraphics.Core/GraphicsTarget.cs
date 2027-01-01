@@ -46,23 +46,43 @@ public static class GraphicsTarget
     }
 }
 
+internal sealed class TargetBusyException(Exception inner) : IOException("Another transaction is using this folder. Wait for it to finish, then retry.",inner);
+internal sealed class OtherLibraryException(string owner) : InvalidOperationException("This target has an unfinished transaction in another library. Open the original library and restore/recover it before applying here. Transaction folder: "+owner);
+
 /// <summary>Persistent lock file: never unlink it, even after a completed transaction.</summary>
 internal sealed class TargetTransaction : IDisposable
 {
+    const string name=".egc-transaction.lock";
+    static string Owner(string library)=>Path.GetFullPath(library).TrimEnd('\\').ToUpperInvariant();
+    /// <summary>Asks who has the target without taking it. True when this library left it pending. Throws what the constructor would throw.</summary>
+    public static bool Check(string target,string library)
+    {
+        var path=GraphicsTarget.CheckedPath(Path.Combine(target,name));
+        if(!File.Exists(path))return false;
+        try
+        {
+            using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+            using var reader=new StreamReader(stream,Encoding.UTF8);
+            if(stream.Length>32768)throw new InvalidDataException("Invalid target transaction marker.");
+            var pending=reader.ReadToEnd();
+            return pending.Length>0&&(pending==Owner(library)?true:throw new OtherLibraryException(pending));
+        }
+        catch(IOException ex){throw new TargetBusyException(ex);}
+    }
     readonly FileStream stream;
     readonly string owner;
     public TargetTransaction(string target,string library)
     {
-        owner=Path.GetFullPath(library).TrimEnd('\\').ToUpperInvariant();
-        var path=GraphicsTarget.CheckedPath(Path.Combine(target,".egc-transaction.lock"));
+        owner=Owner(library);
+        var path=GraphicsTarget.CheckedPath(Path.Combine(target,name));
         try { stream=new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None); }
-        catch(IOException ex) { throw new IOException("Another graphics transaction is using this target. Wait for it to finish, then retry.",ex); }
+        catch(IOException ex) { throw new TargetBusyException(ex); }
         try
         {
             if(stream.Length>32768)throw new InvalidDataException("Invalid target transaction marker.");
             var bytes=new byte[(int)stream.Length];stream.ReadExactly(bytes);
             var pending=Encoding.UTF8.GetString(bytes);
-            if(pending.Length>0&&pending!=owner)throw new InvalidOperationException("This target has an unfinished transaction in another library. Open the original library and restore/recover it before applying here. Transaction folder: "+pending);
+            if(pending.Length>0&&pending!=owner)throw new OtherLibraryException(pending);
         }
         catch { stream.Dispose();throw; }
     }
