@@ -14,9 +14,11 @@ internal sealed partial class Journeys
 {
     public static readonly (string Name,Action<Journeys> Run)[] All=
     [
+        ("steps",x=>x.GraphicsSteps()),("versions",x=>x.GraphicsVersions()),("removed",x=>x.RemovedPreset()),("panel-steps",x=>x.PanelSteps()),("panel-versions",x=>x.PanelVersions()),("hotas-steps",x=>x.SetupSteps()),("hotas-versions",x=>x.SetupVersions()),("step-keys",x=>x.StepKeys()),("history-live",x=>x.HistoryInFlight()),("second-window",x=>x.SecondWindow()),("unfinished",x=>x.UnfinishedWrite()),("not-read",x=>x.SectionNotRead()),("second-panel",x=>x.SecondPanelWindow()),("fork-first",x=>x.ForkBeforeRestore()),("damaged-preset",x=>x.DamagedVersion()),("delete-fails",x=>x.DeleteFails()),("x52-stick",x=>x.OldStickDrawn()),("press-axis",x=>x.PressAxis()),("press-releasing",x=>x.PressReleasing()),("planned",x=>x.Planned()),("plan-moves",x=>x.PlanMoves()),("lost-signal",x=>x.LostSignal()),("open-answers",x=>x.OpenAnswers()),("held-controls",x=>x.HeldControls()),("moving-ground",x=>x.MovingGround()),("same-slot",x=>x.SameSlot()),("open-meanwhile",x=>x.OpenMeanwhile()),("another-preset",x=>x.AnotherPreset()),("two-models",x=>x.TwoModels()),("other-controller",x=>x.OtherController()),("steps-stay",x=>x.StepsStay()),("plan-versions",x=>x.PlanVersions()),("pick-anywhere",x=>x.PickAnywhere()),("panel-frames",x=>x.PanelFrames()),("real-keys",x=>x.RealKeys()),("exact-copy",x=>x.ExactCopy()),
         ("orient",x=>x.Orient()),("draft",x=>x.KeepDraft()),("outside",x=>x.OutsideChange()),("evidence",x=>x.Evidence()),
         ("compare",x=>x.CompareAndApply()),("notes",x=>x.RunNotes()),("builtin",x=>x.BuiltInPreset()),("damaged",x=>x.DamagedDefinitions()),("first",x=>x.FirstLaunchBesideGame()),("measured",x=>x.MeasuredFiles()),("link",x=>x.RecordingLink()),("trouble",x=>x.Trouble()),("empty",x=>x.EmptyLibrary()),
-        ("cockpit",x=>x.CockpitAssign()),("cockpit-drafts",x=>x.CockpitDrafts()),("cockpit-offline",x=>x.CockpitOffline()),("cockpit-setup",x=>x.CockpitSetup()),("cockpit-flight",x=>x.CockpitFlying()),("type",x=>x.TypeAndNames()),
+        ("cockpit",x=>x.CockpitAssign()),("cockpit-drafts",x=>x.CockpitDrafts()),("cockpit-offline",x=>x.CockpitOffline()),("cockpit-setup",x=>x.CockpitSetup()),("cockpit-flight",x=>x.CockpitFlying()),("selector",x=>x.Selector()),("panel-map",x=>x.PanelMap()),("raised-parts",x=>x.RaisedParts()),("type",x=>x.TypeAndNames()),
+        ("hotas-look",x=>x.HotasLook()),("hotas-assign",x=>x.HotasAssign()),("hotas-clash",x=>x.HotasClash()),("hotas-old-stick",x=>x.HotasOldStick()),("hotas-find",x=>x.HotasFind()),("hotas-pressing",x=>x.HotasPressing()),("hotas-write",x=>x.HotasWrite()),("hotas-back",x=>x.HotasBack()),("hotas-keyboard",x=>x.HotasKeyboard()),("unnumbered",x=>x.Unnumbered()),("hotas-places",x=>x.HotasPlaces()),("hotas-states",x=>x.HotasStates()),
         ("dash",x=>x.DashboardEmpty()),("dash-start",x=>x.DashboardStart()),("keep-stop",x=>x.KeepStop()),("two-vjoys",x=>x.TwoVJoys()),("ticks",x=>x.TicksDecide()),("setup-live",x=>x.SetupInFlight()),("dash-facts",x=>x.DashboardFacts()),("dash-flight",x=>x.DashboardFlight())
     ];
     static readonly byte[] Definitions=Encoding.UTF8.GetBytes("<GraphicsConfig>"+
@@ -87,13 +89,27 @@ internal sealed partial class Journeys
         // Two places on one screen never say opposite things about Elite.
         var words=UiTests.Visuals<TextBlock>(window).Where(x=>x.IsVisible).Select(x=>x.Text).ToArray();
         assert(!(Text("FlightGame")=="Elite is closed"&&words.Any(x=>x.Contains("Close Elite first")||x.StartsWith("Elite is running")))&&!(Text("FlightGame")=="Elite is running"&&words.Any(x=>x=="Not running")),name+": one answer on whether Elite runs");
-        UiTests.Capture(window,Path.Combine(root,name+".png"),1440,940);UiTests.Capture(window,Path.Combine(root,name+"-small.png"),1120,760);
+        UiTests.Capture(window,Path.Combine(root,name+".png"),1440,940);Apart(name);UiTests.Capture(window,Path.Combine(root,name+"-small.png"),1120,760);Apart(name+"-small");
         window.Width=1440;window.Height=940;UiTests.Pump();
+    }
+    /// <summary>No words lie over other words.</summary>
+    void Apart(string name)
+    {
+        var words=UiTests.Visuals<TextBlock>(window).Where(x=>x.IsVisible&&x.ActualWidth>1&&x.Opacity>0&&new System.Windows.Documents.TextRange(x.ContentStart,x.ContentEnd).Text.Trim().Length>0).Select(x=>(Text:new System.Windows.Documents.TextRange(x.ContentStart,x.ContentEnd).Text.Trim(),At:Seen(x))).Where(x=>!x.At.IsEmpty&&x.At is {Width:>2,Height:>4}).ToArray();
+        var over=words.SelectMany((a,i)=>words.Skip(i+1).Where(b=>Rect.Intersect(a.At,b.At) is {IsEmpty:false,Width:>2,Height:>4}).Select(b=>$"“{a.Text}” over “{b.Text}”")).Distinct().ToArray();
+        assert(over.Length==0,$"{name}: no words lie over others: {string.Join(", ",over.Take(5))}");
+        // What a scroll viewer or another clip hides does not count.
+        Rect Seen(FrameworkElement part)
+        {
+            var at=part.TransformToAncestor(window).TransformBounds(new Rect(part.RenderSize));
+            for(DependencyObject? up=System.Windows.Media.VisualTreeHelper.GetParent(part);up is not(null or Window);up=System.Windows.Media.VisualTreeHelper.GetParent(up))if(up is ScrollViewer or ScrollContentPresenter||up is FrameworkElement{ClipToBounds:true}){var box=(FrameworkElement)up;at.Intersect(box.TransformToAncestor(window).TransformBounds(new Rect(box.RenderSize)));if(at.IsEmpty)return at;}
+            return at;
+        }
     }
     /// <summary>Queues one press in the next modal dialog, found by its button name.</summary>
     void Answer(string button,string? shot=null,Action<Window>? check=null)=>Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>
     {
-        var dialog=window.OwnedWindows.OfType<Window>().Last();check?.Invoke(dialog);
+        var dialog=Application.Current.Windows.OfType<Window>().Last(x=>x!=window&&x.IsVisible);check?.Invoke(dialog);
         if(shot!=null)UiTests.Capture(dialog,Path.Combine(root,shot+".png"),(int)dialog.ActualWidth,(int)dialog.ActualHeight);
         UiTests.Visuals<Button>(dialog).Single(x=>x.Name==button||x.Content as string==button).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         if(dialog.IsVisible&&UiTests.Visuals<Button>(dialog).Any(x=>(x.Name==button||x.Content as string==button)&&x.IsCancel))dialog.DialogResult=false;

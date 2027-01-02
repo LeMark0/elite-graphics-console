@@ -21,6 +21,16 @@ internal static class FlightWords
         SetupProblem.OtherLibrary=>"Another console with its own data folder did not finish a write here. Open Cockpit in that console once.",
         SetupProblem.UnfinishedWrite=>"An earlier write did not finish, and its copy was changed since. Undo leaves that file as it is and lets you write again.",
         SetupProblem.ChangedSince=>"The files changed since they were read. Look at the new values and try again.",
+        SetupProblem.MapConflict=>"Solve the conflict above first, or take one of the changes back.",
+        SetupProblem.StaleChange=>"Elite’s preset changed since you made this. Look at the change above, take it back, or make it again.",
+        SetupProblem.DevicePlanned=>"Some changes are for a device that this preset does not have yet, so nothing is written. Plug it in, bind any one of its controls in Elite, then come back. Your changes stay here.",
+        SetupProblem.SignalUnknown=>"The console does not know which signal one of these controls sends, so nothing is written. Find by pressing shows it. Your changes stay here.",
+        SetupProblem.DeviceElsewhere=>"Some changes are for a controller that this preset does not name. It names another one of the same kind, so nothing is written until you say which one is meant.",
+        SetupProblem.DeviceNotListed=>"Elite’s list of controllers does not name this one. Elite refuses a preset with a name it does not know, so nothing is written.",
+        SetupProblem.SourceNotInUse=>"Elite does not use this preset now. Choose one that it uses.",
+        SetupProblem.NothingToDo=>"The copy already has all of this.",
+        SetupProblem.ReviewStale=>"Another window of this console changed something here, so nothing was written. It was read again. Look at it once more.",
+        SetupProblem.SectionNotRead=>"Elite takes some of its controls from a preset that cannot be read, so a conflict could go unseen. Nothing is written until that preset is there and whole.",
         _=>""
     };
     public static string Gate(Gate gate)=>gate switch

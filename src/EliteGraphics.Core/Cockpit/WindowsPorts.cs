@@ -13,21 +13,7 @@ sealed class WindowsPanel(TimeProvider clock) : IPanelPort
     public int Count(DeviceType device)=>Find(device).Length;
     public IPanelConnection Open(DeviceType device)=>Find(device) is [var path]?new Connection(path,clock):throw new IOException("Expected exactly one panel.");
 
-    static string[] Find(DeviceType device)
-    {
-        var hardware=Hardware(device);
-        HidD_GetHidGuid(out var hid);
-        for(var attempt=0;attempt<5;attempt++)
-        {
-            Check(CM_Get_Device_Interface_List_SizeW(out var length,ref hid,0,0));
-            var buffer=new char[length];var result=CM_Get_Device_Interface_ListW(ref hid,0,buffer,length,0);
-            if(result==0x1A)continue; // The list grew in between.
-            Check(result);
-            return new string(buffer).Split('\0',StringSplitOptions.RemoveEmptyEntries).Where(x=>x.Contains(hardware+"#",StringComparison.OrdinalIgnoreCase)||x.Contains(hardware+"&",StringComparison.OrdinalIgnoreCase)).ToArray();
-        }
-        throw new IOException("The device list keeps changing.");
-    }
-    static void Check(uint result){if(result!=0)throw new IOException($"Device list error 0x{result:x}.");}
+    static string[] Find(DeviceType device)=>Hid.Paths(Hardware(device));
 
     sealed class Connection : IPanelConnection
     {
@@ -41,8 +27,7 @@ sealed class WindowsPanel(TimeProvider clock) : IPanelPort
         public Connection(string path,TimeProvider clock)
         {
             this.clock=clock;
-            var handle=CreateFileW(path,0x80000000,3,0,3,0x40000000,0);
-            if(handle.IsInvalid){var error=Marshal.GetLastPInvokeError();handle.Dispose();throw new Win32Exception(error);}
+            var handle=Hid.Open(path,Hid.Read);
             try
             {
                 if(ReportLength(handle)!=4)throw new IOException("Unexpected panel report length.");
@@ -76,21 +61,128 @@ sealed class WindowsPanel(TimeProvider clock) : IPanelPort
         }
     }
 
-    static int ReportLength(SafeFileHandle handle)
+    static int ReportLength(SafeFileHandle handle){var data=Hid.Describe(handle);try{return Hid.Caps(data).InputReportByteLength;}finally{Hid.Forget(data);}}
+}
+
+/// <summary>Windows' own reading of HID devices. Nothing here can write to one.</summary>
+static class Hid
+{
+    public const uint Query=0,Read=0x80000000;
+    /// <summary>Present HID interfaces of one vendor and product, written vid_xxxx&amp;pid_xxxx.</summary>
+    public static string[] Paths(string hardware)
     {
-        if(HidD_GetPreparsedData(handle,out var data)==0)throw new Win32Exception(Marshal.GetLastPInvokeError());
-        try{return HidP_GetCaps(data,out var caps)==0x00110000?caps.InputReportByteLength:throw new IOException("The panel did not describe itself.");}
-        finally{HidD_FreePreparsedData(data);}
+        HidD_GetHidGuid(out var hid);
+        for(var attempt=0;attempt<5;attempt++)
+        {
+            Check(CM_Get_Device_Interface_List_SizeW(out var length,ref hid,0,0));
+            var buffer=new char[length];var result=CM_Get_Device_Interface_ListW(ref hid,0,buffer,length,0);
+            if(result==0x1A)continue; // The list grew in between.
+            Check(result);
+            return new string(buffer).Split('\0',StringSplitOptions.RemoveEmptyEntries).Where(x=>x.Contains(hardware+"#",StringComparison.OrdinalIgnoreCase)||x.Contains(hardware+"&",StringComparison.OrdinalIgnoreCase)).ToArray();
+        }
+        throw new IOException("The device list keeps changing.");
     }
-    // HIDP_CAPS is 64 bytes. Only the input length is used.
-    [StructLayout(LayoutKind.Explicit,Size=64)] struct HidCaps{[FieldOffset(4)]public ushort InputReportByteLength;}
+    static void Check(uint result){if(result!=0)throw new IOException($"Device list error 0x{result:x}.");}
+
+    /// <summary>Shared with everyone. Query can ask what the device is and cannot read it.</summary>
+    public static SafeFileHandle Open(string path,uint access)
+    {
+        var handle=CreateFileW(path,access,3,0,3,0x40000000,0);
+        if(!handle.IsInvalid)return handle;
+        var error=Marshal.GetLastPInvokeError();handle.Dispose();throw new Win32Exception(error);
+    }
+    /// <summary>The device's own description. Forget gives it back.</summary>
+    public static nint Describe(SafeFileHandle handle)=>HidD_GetPreparsedData(handle,out var data)!=0?data:throw new Win32Exception(Marshal.GetLastPInvokeError());
+    public static void Forget(nint data)=>HidD_FreePreparsedData(data);
+    public static HidCaps Caps(nint data)=>HidP_GetCaps(data,out var caps)==fine?caps:throw new IOException("The device did not describe itself.");
+    public static HidValue[] Values(nint data)
+    {
+        var count=Caps(data).NumberInputValueCaps;if(count==0)return [];
+        var all=new HidValue[count];return HidP_GetValueCaps(0,all,ref count,data)==fine?all[..count]:throw new IOException("The device did not describe its axes.");
+    }
+    public static HidButton[] Buttons(nint data)
+    {
+        var count=Caps(data).NumberInputButtonCaps;if(count==0)return [];
+        var all=new HidButton[count];return HidP_GetButtonCaps(0,all,ref count,data)==fine?all[..count]:throw new IOException("The device did not describe its buttons.");
+    }
+    /// <summary>What Windows says about one report. Collection 0 is the device as a whole, so there it looks everywhere.</summary>
+    public sealed class Report(nint data,byte[] bytes) : INativeReport
+    {
+        // Windows puts the ID in front, and a 0 when the device has none.
+        public int Id=>bytes[0];
+        public IReadOnlyList<ushort>? Buttons(int collection)
+        {
+            var count=HidP_MaxUsageListLength(0,9,data);var all=new ushort[count];return HidP_GetUsages(0,9,(ushort)collection,all,ref count,data,bytes,(uint)bytes.Length)==fine?all[..(int)count]:null;
+        }
+        public uint? Value(int usage,int collection)=>HidP_GetUsageValue(0,1,(ushort)collection,(ushort)usage,out var value,data,bytes,(uint)bytes.Length)==fine?value:null;
+    }
+
+    const int fine=0x00110000;
+    // HIDP_CAPS is 64 bytes, HIDP_VALUE_CAPS and HIDP_BUTTON_CAPS are 72. Only what is used is named.
+    [StructLayout(LayoutKind.Explicit,Size=64)] public struct HidCaps{[FieldOffset(0)]public ushort Usage;[FieldOffset(2)]public ushort UsagePage;[FieldOffset(4)]public ushort InputReportByteLength;[FieldOffset(46)]public ushort NumberInputButtonCaps;[FieldOffset(48)]public ushort NumberInputValueCaps;}
+    /// <summary>Usage is the first one of a range.</summary>
+    [StructLayout(LayoutKind.Explicit,Size=72)] public struct HidValue{[FieldOffset(0)]public ushort UsagePage;[FieldOffset(2)]public byte ReportId;[FieldOffset(6)]public ushort Collection;[FieldOffset(12)]public byte IsRange;[FieldOffset(18)]public ushort BitSize;[FieldOffset(40)]public int LogicalMin;[FieldOffset(44)]public int LogicalMax;[FieldOffset(56)]public ushort Usage;[FieldOffset(58)]public ushort LastUsage;}
+    [StructLayout(LayoutKind.Explicit,Size=72)] public struct HidButton{[FieldOffset(0)]public ushort UsagePage;[FieldOffset(2)]public byte ReportId;[FieldOffset(6)]public ushort Collection;[FieldOffset(12)]public byte IsRange;[FieldOffset(56)]public ushort Usage;[FieldOffset(58)]public ushort LastUsage;}
     [DllImport("hid.dll")] static extern void HidD_GetHidGuid(out Guid guid);
     [DllImport("hid.dll",SetLastError=true)] static extern byte HidD_GetPreparsedData(SafeFileHandle handle,out nint data);
     [DllImport("hid.dll")] static extern byte HidD_FreePreparsedData(nint data);
     [DllImport("hid.dll")] static extern int HidP_GetCaps(nint data,out HidCaps caps);
+    [DllImport("hid.dll")] static extern int HidP_GetValueCaps(int kind,[Out] HidValue[] caps,ref ushort count,nint data);
+    [DllImport("hid.dll")] static extern int HidP_GetButtonCaps(int kind,[Out] HidButton[] caps,ref ushort count,nint data);
+    [DllImport("hid.dll")] static extern uint HidP_MaxUsageListLength(int kind,ushort page,nint data);
+    [DllImport("hid.dll")] static extern int HidP_GetUsages(int kind,ushort page,ushort collection,[Out] ushort[] usages,ref uint count,nint data,byte[] report,uint length);
+    [DllImport("hid.dll")] static extern int HidP_GetUsageValue(int kind,ushort page,ushort collection,ushort usage,out uint value,nint data,byte[] report,uint length);
     [DllImport("cfgmgr32.dll",ExactSpelling=true)] static extern uint CM_Get_Device_Interface_List_SizeW(out uint length,ref Guid guid,nint device,uint flags);
     [DllImport("cfgmgr32.dll",ExactSpelling=true,CharSet=CharSet.Unicode)] static extern uint CM_Get_Device_Interface_ListW(ref Guid guid,nint device,[Out] char[] buffer,uint length,uint flags);
     [DllImport("kernel32.dll",ExactSpelling=true,CharSet=CharSet.Unicode,SetLastError=true)] static extern SafeFileHandle CreateFileW(string path,uint access,uint share,nint security,uint disposition,uint flags,nint template);
+}
+
+/// <summary>Reads the joystick part of a controller through the device's own description. Opens it for reading only and shared, and sends nothing.</summary>
+sealed class WindowsInput(TimeProvider clock) : IInputPort
+{
+    public IReadOnlyList<FoundInput> Find(InputDevice device)=>[..InputReports.Hardware(device).SelectMany(Hid.Paths).Distinct(StringComparer.OrdinalIgnoreCase).Where(IsJoystick).Select(x=>new FoundInput(device.Id,x))];
+    static bool IsJoystick(string path)
+    {
+        using var handle=Hid.Open(path,Hid.Query);var data=Hid.Describe(handle);
+        try{var caps=Hid.Caps(data);return InputReports.IsJoystick(caps.UsagePage,caps.Usage);}finally{Hid.Forget(data);}
+    }
+    public IInputConnection Open(FoundInput found)=>IsJoystick(found.Path)?new Connection(found.Path,clock):throw new IOException("This is not the joystick part of a controller.");
+
+    sealed class Connection : IInputConnection
+    {
+        readonly InputFeed feed;
+        readonly CancellationTokenSource stop=new();
+        readonly FileStream stream;
+        readonly Task reader;
+        volatile bool lost;
+        public Connection(string path,TimeProvider clock)
+        {
+            var handle=Hid.Open(path,Hid.Read);nint data=0;
+            try
+            {
+                data=Hid.Describe(handle);var length=Hid.Caps(data).InputReportByteLength;if(length is 0 or >4096)throw new IOException("Unexpected report length.");
+                var parts=InputReports.Parts(Hid.Values(data).Select(x=>new HidPart(x.UsagePage,x.Usage,x.IsRange!=0?x.LastUsage:x.Usage,x.BitSize,x.LogicalMin,x.LogicalMax,x.ReportId,x.Collection)).ToArray());
+                var buttons=Hid.Buttons(data).Where(x=>x.UsagePage==9).Select(x=>new HidButtons(x.Usage,x.IsRange!=0?x.LastUsage:x.Usage,x.ReportId,x.Collection)).ToArray();
+                feed=new(parts,buttons);stream=new(handle,FileAccess.Read,1,true);reader=ReadAll(data,length,clock);
+            }
+            catch{if(data!=0)Hid.Forget(data);handle.Dispose();throw;}
+        }
+        public bool Lost=>lost;
+        public InputReport? Next()=>feed.Next();
+        async Task ReadAll(nint data,int length,TimeProvider clock)
+        {
+            // The first read would otherwise run on the caller's thread.
+            await Task.Yield();var report=new byte[length];
+            try
+            {
+                while(await stream.ReadAsync(report,stop.Token).ConfigureAwait(false) is var count&&count>0)feed.Hear(clock.GetTimestamp(),count==length?new Hid.Report(data,report):null);
+            }
+            catch(Exception ex) when(ex is IOException or OperationCanceledException or ObjectDisposedException or UnauthorizedAccessException){}
+            finally{lost=true;Hid.Forget(data);}
+        }
+        /// <summary>Returns when the last read has ended, however long a driver keeps it. Only then is the controller given back, and InputFinder opens no other one before.</summary>
+        public void Dispose(){stop.Cancel();stream.Dispose();reader.Wait();stop.Dispose();}
+    }
 }
 
 /// <summary>

@@ -24,14 +24,14 @@ public partial class CockpitView : UserControl
 
     internal void Start(CockpitStore store,CockpitSources sources,CockpitHost host)
     {
-        this.store=store;this.sources=sources;this.host=host;
-        Panel.Build(device);Panel.Picked+=Pick;Flight.Closed+=()=>ShowFlight(false);Flight.Touched+=()=>{applied=store.Applied(device.Id);Render();host.Changed();};ReadSources();
+        this.store=store;this.sources=sources;this.host=host;StartHotas();
+        Panel.Build(device);Panel.Picked+=Pick;Panel.DialPressed+=AskStop;PanelTools.Undo+=()=>Step(true);PanelTools.Redo+=()=>Step(false);PanelTools.History+=()=>OpenHistory();Flight.Closed+=()=>ShowFlight(false);Flight.Touched+=()=>{applied=store.Applied(device.Id);Render();host.Changed();};ReadSources();
         RefreshProfiles(store.Applied(device.Id)?.Profile.Id);
     }
     /// <summary>Hands over the parts that can act. Called again when the game folder changes.</summary>
-    internal void Connect(CockpitLink link){flight=link.Flight;Flight.Start(store,sources,host,flight,link.Setup,device);ShowFlight(false);}
+    internal void Connect(CockpitLink link){flight=link.Flight;Flight.Start(store,sources,host,flight,link.Setup,device);Hotas.Connect(link.Setup,flight);ShowFlight(false);}
     /// <summary>Reads Elite's bindings and the joystick state again. Drafts and the open question stay.</summary>
-    internal void ReadSources(){bindings=sources.Bindings();vjoy=sources.VJoy();if(profile!=null||profiles.Count>0)Render();Flight.Reread();}
+    internal void ReadSources(){bindings=sources.Bindings();vjoy=sources.VJoy();if(!store.Profiles(device.Id).SequenceEqual(profiles))RefreshProfiles(null);else if(profile!=null||profiles.Count>0)Render();Flight.Reread();Hotas.Read();RenderHotasRail();}
     internal string Presence(FlightSnapshot now)=>now.PanelsFound switch{0=>"Not connected",1=>now.State switch{FlightState.Watching=>"Connected, showing positions",FlightState.On or FlightState.Starting or FlightState.Stopping=>"Connected, in use",_=>"Connected"},var n=>$"{n} connected, use only one"};
     /// <summary>What each switch does in the applied profile, not in a draft or a newer save.</summary>
     internal IReadOnlyList<SettingFact> AppliedSwitches=>applied is not {} used?[]:device.Controls.Where(x=>used.Profile.Assignments.ContainsKey(x.Id)).Select(x=>{var value=used.Profile.Assignments[x.Id];return new SettingFact(CockpitWords.Name(x),Describe(value.ActionId).Title+", "+CockpitWords.Route(value,store.Joystick.Saved.GetValueOrDefault(value.ActionId)));}).ToArray();
@@ -41,36 +41,38 @@ public partial class CockpitView : UserControl
     internal void ShowNow()
     {
         if(flight==null)return;
-        var now=flight.Now;Panel.ShowPositions(device,x=>now.Controls.TryGetValue(x,out var reading)?reading.Position:Position.Unknown);
+        var now=flight.Now;Panel.ShowPositions(device,x=>now.Controls.TryGetValue(x,out var reading)?reading.Reported:Position.Unknown);
         DevicePresence.Text=Presence(now);
         DevicePresence.Foreground=(Brush)FindResource(now.PanelsFound==1?"Cool":now.PanelsFound==0?"TextMuted":"Attention");
         WatchButton.Visibility=Shown(now.State==FlightState.Watching||now.PanelsFound==1&&now.State is FlightState.Off or FlightState.Stopped&&now.Held.Count==0);WatchButton.Content=now.State==FlightState.Watching?"Stop showing positions":"Show switch positions";
-        if(now.State==FlightState.Watching&&now.LastMoved!=lastMoved&&now.LastMoved!=null&&device.Control(now.LastMoved) is {} moved&&profile!=null&&!Flight.IsVisible&&(Open?.Step??EditStep.Rest)==EditStep.Rest&&moved.Id!=control.Id){Pick(moved);if(Panel.IsKeyboardFocusWithin)Panel.Keys[moved.Id].Focus();}
+        if(now.State==FlightState.Watching&&now.LastMoved!=lastMoved&&now.LastMoved!=null&&hotas==null&&device.Control(now.LastMoved) is {} moved&&profile!=null&&!Flight.IsVisible&&(Open?.Step??EditStep.Rest)==EditStep.Rest&&moved.Id!=control.Id){Pick(moved);if(Panel.IsKeyboardFocusWithin)Panel.Keys[moved.Id].Focus();}
         lastMoved=now.LastMoved;
         LiveText.Text=profile!=null&&(Open?.Step??EditStep.Rest)==EditStep.Rest?LiveSentence(now):"";
         LiveText.Foreground=(Brush)FindResource(now.State==FlightState.On&&now.Controls.TryGetValue(control.Id,out var shown)&&(shown.Last.Reason==HeldReason.TimedOut||shown.Ship==null&&shown.ShipReason!=HeldReason.None)?"Attention":"Cool");
-        if(Flight.IsVisible)Flight.Render();
+        if(Flight.IsVisible)Flight.Render();Hotas.FlightMoved();
     }
     string? lastMoved;
     /// <summary>The switch and the ship are two facts. The sentence never fills one in from the other.</summary>
     string LiveSentence(FlightSnapshot now)
     {
         if(now.State is FlightState.Off or FlightState.Stopped||!now.Controls.TryGetValue(control.Id,out var reading)||reading.Position==Position.Unknown)return "";
-        var on=reading.Position==Position.On;var text="Now "+(on?CockpitWords.On(control):CockpitWords.Off(control)).ToLowerInvariant()+".";
+        var on=reading.Reported==Position.On;var text=reading.Reported==Position.Unknown?"The panel does not say where it stands.":"Now "+(on?CockpitWords.On(control):CockpitWords.Off(control)).ToLowerInvariant()+".";
         if(now.State!=FlightState.On||applied?.Profile.Id!=profile!.Id||applied.Profile.Assignments.GetValueOrDefault(control.Id) is not {Mode:PressMode.WhenNeeded} value||Describe(value.ActionId).State is not {} source)return text;
         if(reading.Waiting)return text+" Pressed once. Waiting for the ship.";
         if(reading.Last is {Kind:StepKind.Held,Reason:HeldReason.TimedOut})return text+" The ship did not answer. The console does not try again by itself.";
-        return text+(reading.Ship is not {} ship?" The ship has not reported.":$" The ship reports {(ship?source.OnWord:source.OffWord).ToLowerInvariant()}."+(ship==on?"":$" Move the switch to match. That sends nothing."));
+        return text+(reading.Ship is not {} ship?" The ship has not reported.":$" The ship reports {(ship?source.OnWord:source.OffWord).ToLowerInvariant()}."+(ship==on||reading.Reported==Position.Unknown?"":$" Move the switch to match. That sends nothing."));
     }
     void Watch_Click(object sender,RoutedEventArgs e)=>Try(()=>{if(flight.Now.State==FlightState.Watching){flight.Stop();return;}var go=flight;Task.Run(()=>{try{go.Watch(device.Id);}catch(Exception ex){Dispatcher.BeginInvoke(()=>host.Say(ex.Message));}});});
     void Flight_Click(object sender,RoutedEventArgs e)=>ShowFlight(true);
     void ShowFlight(bool open)
     {
         open&=profile!=null;if(open)Flight.Open(profile!);
-        Flight.Visibility=Shown(open);Editor.Visibility=Shown(!open);applied=store.Applied(device.Id);Render();host.Changed();
+        flightOpen=open;ShowPages();applied=store.Applied(device.Id);Render();host.Changed();
     }
 
-    internal int UnsavedCount=>drafts.Count(x=>IsDirty(x.Key,x.Value));
+    /// <summary>What a stick or throttle would do once the pilot writes or chooses the copy.</summary>
+    internal string ControllerNote=>Hotas.WaitingCopy is {Length:>0} copy?$"{copy} waits to be chosen in Elite.":Hotas.KeptCount switch{0=>"",1=>"1 stick or throttle change is not in Elite.",var n=>$"{n} stick and throttle changes are not in Elite."};
+    internal int UnsavedCount=>drafts.Count(x=>IsDirty(x.Key,x.Value))+Hotas.Open;
     internal string? AppliedName=>applied?.Profile.Name;
     internal bool AppliedIsOlder=>applied!=null&&profiles.Any(x=>x.Id==applied.Profile.Id&&x.Revision!=applied.Profile.Revision);
     internal DeviceType Device=>device;
@@ -83,7 +85,11 @@ public partial class CockpitView : UserControl
     bool IsDirty((string Profile,string Control) key,SwitchDraft draft)=>draft.TakenFrom!=null||draft.HasAnswer&&!Equals(draft.Value,profiles.FirstOrDefault(x=>x.Id==key.Profile)?.Assignments.GetValueOrDefault(key.Control));
     bool IsDirty(string id)=>Draft(id) is {} draft&&IsDirty((profile!.Id,id),draft);
     /// <summary>The assignment as it would be after saving every draft of this profile.</summary>
-    Assignment? Planned(string id)=>Draft(id) is {HasAnswer:true} draft?draft.Value:drafts.Any(x=>x.Key.Profile==profile!.Id&&x.Value.TakenFrom?.Id==id)?null:Saved(id);
+    Assignment? Planned(string id)=>Draft(id) is {HasAnswer:true} draft?draft.Value:GivenTo(id)!=null?null:Saved(id);
+    /// <summary>The control whose unsaved change takes the saved action of this one.</summary>
+    string? GivenTo(string id)=>drafts.Where(x=>x.Key.Profile==profile!.Id&&Takes(x.Value,id)).Select(x=>x.Key.Control).FirstOrDefault();
+    /// <summary>Once the other control was saved with something else, there is nothing left to take.</summary>
+    bool Takes(SwitchDraft draft,string id)=>draft.TakenFrom?.Id==id&&draft.Value!=null&&Saved(id)?.ActionId==draft.Value.ActionId;
     PanelControl? Owner(string action)=>device.Controls.FirstOrDefault(x=>x.Id!=control.Id&&Planned(x.Id)?.ActionId==action);
     GameAction Describe(string id)=>bindings.Actions.FirstOrDefault(x=>x.Id==id)??ActionCatalogue.Describe(id);
     /// <summary>The panel only works in the ship, so vehicle and on foot actions are not offered.</summary>
@@ -97,21 +103,24 @@ public partial class CockpitView : UserControl
 
     void RefreshProfiles(string? open)
     {
-        profiles=store.Profiles(device.Id);applied=store.Applied(device.Id);
-        profile=profiles.FirstOrDefault(x=>x.Id==(open??profile?.Id))??profiles.FirstOrDefault();
+        var before=profile?.Id;profiles=store.Profiles(device.Id);EndOldSteps();applied=store.Applied(device.Id);seen=null;unreadable=store.Unreadable.Where(x=>!InHistory(x)).ToArray();
+        profile=profiles.FirstOrDefault(x=>x.Id==(open??profile?.Id))??profiles.FirstOrDefault();if(profile?.Id!=before)opened=false;
         Render();host.Changed();
     }
     void Profile_Selected(object sender,SelectionChangedEventArgs e)
     {
         if(rendering||ProfileList.SelectedItem is not ProfileRow row)return;
-        LeaveQuestion();profile=row.Profile;Render();if(Flight.Visibility==Visibility.Visible)ShowFlight(true);
+        LeaveQuestion();profile=row.Profile;opened=false;Render();if(flightOpen)ShowFlight(true);
     }
     void NewProfile_Click(object sender,RoutedEventArgs e)=>Try(()=>
     {
         if(host.Prompt("Create a profile","Profile name",profiles.Count==0?"My "+device.Name:"New profile") is not {} name)return;
         RefreshProfiles(store.Create(device.Id,name.Trim()).Id);
     });
-    string[] DamagedProfiles=>store.Unreadable.Where(x=>x.StartsWith("profiles/",StringComparison.OrdinalIgnoreCase)).ToArray();
+    /// <summary>Files the store could not read, apart from earlier versions and removed profiles, which History names. Looked up when profiles are read and not on each drawing, because it opens every file.</summary>
+    string[] unreadable=[];
+    static bool InHistory(string file)=>file.StartsWith("history/",StringComparison.OrdinalIgnoreCase)||file.StartsWith("removed/",StringComparison.OrdinalIgnoreCase);
+    string[] DamagedProfiles=>unreadable.Where(x=>x.StartsWith("profiles/",StringComparison.OrdinalIgnoreCase)).ToArray();
     void ReadAgain_Click(object sender,RoutedEventArgs e){RefreshProfiles(null);host.Say(DamagedProfiles.Length==0?"The profile could be read.":"Still not readable. Nothing was changed.");}
     void ShowDamaged_Click(object sender,RoutedEventArgs e)=>Try(()=>{if(DamagedProfiles.FirstOrDefault() is {} file)host.ShowFile(file);});
     void CopyProfile_Click(object sender,RoutedEventArgs e)=>Try(()=>
@@ -127,17 +136,38 @@ public partial class CockpitView : UserControl
     void DeleteProfile_Click(object sender,RoutedEventArgs e)=>Try(()=>
     {
         if(profile==null)return;
-        var used=applied?.Profile.Id==profile.Id;
-        if(!host.Confirm("Delete profile",$"Delete {profile.Name}? Its assignments and unsaved changes are removed from this console. Your Elite bindings stay as they are."+(used?"\n\nThis profile is applied. The device will have no applied profile.":""),"Delete profile"))return;
-        if(used)store.ClearApplied(device.Id);
-        foreach(var key in drafts.Keys.Where(x=>x.Profile==profile.Id).ToArray())Forget(key);
-        store.Delete(profile.Id);profile=null;RefreshProfiles(null);
+        applied=store.Applied(device.Id);var used=applied?.Profile.Id==profile.Id;
+        if(!host.Confirm("Delete profile",$"Delete {profile.Name}? It leaves the list with its versions, and History brings it back under Removed. Unsaved changes are lost. Your Elite bindings stay as they are."+(used?"\n\nThis profile is applied. The device will have no applied profile.":""),"Delete profile"))return;
+        // The store first: when it fails, the profile and its unsaved changes are still here.
+        var (id,name)=(profile.Id,profile.Name);store.Delete(id);foreach(var key in drafts.Keys.Where(x=>x.Profile==id).ToArray())Forget(key);profile=null;RefreshProfiles(null);host.Say($"{name} is removed. "+(profiles.Count>0?"History brings it back under Removed.":"You can bring it back here."));
     });
     void Try(Action action){try{action();}catch(Exception ex){host.Say(ex.Message);}}
 
     // ---- Moving through the questions
 
-    void Pick(PanelControl picked){LeaveQuestion();control=picked;Render();}
+    /// <summary>A control is open below the panel. Without one the whole panel is on the page with everything it does.</summary>
+    bool opened;
+    void Pick(PanelControl picked){LeaveQuestion();control=picked;opened=true;Render();}
+    /// <summary>The knob stands for five controls. Which one is meant is asked, never guessed.</summary>
+    internal ContextMenu? StopMenu{get;private set;}
+    void AskStop()
+    {
+        PanelKey? chosen=null;var menu=StopMenu=new ContextMenu{PlacementTarget=Panel,Placement=System.Windows.Controls.Primitives.PlacementMode.MousePoint};AutomationProperties.SetName(menu,"Positions of the selector");
+        menu.Items.Add(new MenuItem{Header="Which position of the selector?",Focusable=false,IsHitTestVisible=false});menu.Items.Add(new Separator());
+        foreach(var stop in device.Controls.Where(x=>x.Kind==ControlKind.Detent))
+        {
+            var does=profile==null?"":Planned(stop.Id) is {} planned?"  ·  "+Describe(planned.ActionId).Title:"  ·  nothing assigned";
+            var item=new MenuItem{Header=PanelArt.Printed(stop.Id)+does+(Panel.Stop==stop.Id?"  ·  turned here now":"")};item.Click+=(_,_)=>{chosen=Panel.Keys[stop.Id];Pick(stop);};menu.Items.Add(item);
+        }
+        // The menu gives the keyboard back when it has closed. The frame shows only if the choice was made with it.
+        menu.PreviewKeyDown+=(_,_)=>PickKey.ByPointer=false;menu.PreviewMouseDown+=(_,_)=>PickKey.ByPointer=true;
+        menu.Closed+=(_,_)=>{if(chosen is {} key)Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ContextIdle,()=>{if(PickKey.ByPointer)key.Pointed();key.Focus();});};
+        menu.IsOpen=true;
+    }
+    /// <summary>Back to the whole panel. An answer that is not saved yet waits on its control.</summary>
+    void All_Click(object sender,RoutedEventArgs e)=>ShowAll();
+    void ShowAll(){LeaveQuestion();opened=false;Render();UpdateLayout();Panel.Keys[control.Id].Focus();host.Changed();}
+    protected override void OnKeyDown(KeyEventArgs e){base.OnKeyDown(e);if(e.Key==Key.Escape&&!e.Handled&&opened&&Editor.IsVisible&&(Open?.Step??EditStep.Rest)==EditStep.Rest){ShowAll();e.Handled=true;}}
     /// <summary>A question nobody started to answer leaves nothing behind.</summary>
     void LeaveQuestion(){if(Open is {HasAnswer:false,Search:"",Offer:null})Forget((profile!.Id,control.Id));}
     void Forget((string Profile,string Control) key)
@@ -150,8 +180,9 @@ public partial class CockpitView : UserControl
     SwitchDraft Edit()
     {
         if(Open is {} open)return open;
-        var saved=Saved(control.Id);
-        return drafts[(profile!.Id,control.Id)]=new SwitchDraft{Value=saved,Action=saved==null?null:Describe(saved.ActionId)};
+        // Not the saved one: its action may be on its way to another switch.
+        var now=Planned(control.Id);
+        return drafts[(profile!.Id,control.Id)]=new SwitchDraft{Value=now,Action=now==null?null:Describe(now.ActionId)};
     }
     void FocusStep(EditStep step)
     {
@@ -159,8 +190,8 @@ public partial class CockpitView : UserControl
         FrameworkElement? target=step switch{EditStep.Rest=>null,EditStep.What=>ActionSearch,EditStep.Key=>KeyBox,EditStep.Try=>PracticeSwitch,_=>BackButton};
         (target??Panel.Keys[control.Id]).Focus();
     }
-    void RestMain_Click(object sender,RoutedEventArgs e){if(Open==null&&Saved(control.Id)!=null)ShowFlight(true);else if(Open is {HasAnswer:true})Go(EditStep.Keep);else Ask(EditStep.What,EditStep.How);}
-    void Change_Click(object sender,RoutedEventArgs e){if(Open==null&&Saved(control.Id)!=null)Ask(EditStep.Keep,EditStep.Keep);else Ask(EditStep.What,EditStep.How);}
+    void RestMain_Click(object sender,RoutedEventArgs e){if(Open==null&&Planned(control.Id)!=null)ShowFlight(true);else if(Open is {HasAnswer:true})Go(EditStep.Keep);else Ask(EditStep.What,EditStep.How);}
+    void Change_Click(object sender,RoutedEventArgs e){if(Open==null&&Planned(control.Id)!=null)Ask(EditStep.Keep,EditStep.Keep);else Ask(EditStep.What,EditStep.How);}
     void Clear_Click(object sender,RoutedEventArgs e){var draft=Edit();draft.Cleared=true;draft.Value=null;draft.Action=null;Go(EditStep.Keep);}
     void ChangeFact_Click(object sender,RoutedEventArgs e){if(((FrameworkElement)sender).DataContext is FactRow row)Ask(row.Target,Open!.Step);}
     void Back_Click(object sender,RoutedEventArgs e)
@@ -176,7 +207,7 @@ public partial class CockpitView : UserControl
             case EditStep.Try:Go(EditStep.How);break;
             case EditStep.Keep when !draft.Cleared&&IsDirty(control.Id):Go(EditStep.How);break;
             default:
-                if(draft.Cleared||!IsDirty(control.Id))Forget((profile!.Id,control.Id));else draft.Step=EditStep.Rest;
+                if(draft.Cleared||!IsDirty(control.Id)){gaveUp=true;Forget((profile!.Id,control.Id));}else draft.Step=EditStep.Rest;
                 Render();FocusStep(EditStep.Rest);host.Changed();break;
         }
     }
@@ -195,7 +226,7 @@ public partial class CockpitView : UserControl
         for(var i=0;i<VisualTreeHelper.GetChildrenCount(root);i++){var child=VisualTreeHelper.GetChild(root,i);if(child is Button button)yield return button;else foreach(var inner in UiButtons(child))yield return inner;}
     }
     /// <summary>The list takes the height that is left, so only the list scrolls.</summary>
-    void Story_SizeChanged(object sender,SizeChangedEventArgs e)=>ActionScroll.Height=Math.Max(120,e.NewSize.Height-134);
+    void Story_SizeChanged(object sender,SizeChangedEventArgs e){ActionScroll.Height=Math.Max(120,e.NewSize.Height-134);Lift(QuestionSide.Visibility==Visibility.Visible);}
     void ShowActions()
     {
         var text=ActionSearch.Text.Trim();
@@ -220,7 +251,7 @@ public partial class CockpitView : UserControl
     void Accept(GameAction action,PanelControl? owner)
     {
         var draft=Open!;var before=draft.Value?.ActionId;
-        if(owner!=null&&Draft(owner.Id) is {} theirs&&theirs.Value?.ActionId==action.Id&&Saved(owner.Id)?.ActionId!=action.Id){Forget((profile!.Id,owner.Id));owner=null;}
+        if(owner!=null&&Draft(owner.Id)?.Value?.ActionId==action.Id){Forget((profile!.Id,owner.Id));if(Saved(owner.Id)?.ActionId!=action.Id)owner=null;}
         var saved=Saved(control.Id);
         draft.Action=action;draft.Cleared=false;draft.Offer=null;draft.Practice=null;draft.Practised=null;draft.Key=null;draft.Search="";
         draft.TakenFrom=owner;draft.Origin=EditStep.How;
@@ -279,13 +310,13 @@ public partial class CockpitView : UserControl
     void PracticeDone_Click(object sender,RoutedEventArgs e)=>Go(EditStep.Keep);
 
     // Keep it?
-    void Reset_Click(object sender,RoutedEventArgs e){Forget((profile!.Id,control.Id));Render();FocusStep(EditStep.Rest);host.Say($"{CockpitWords.Name(control)} is as it was saved.");host.Changed();}
+    void Reset_Click(object sender,RoutedEventArgs e){gaveUp=true;Forget((profile!.Id,control.Id));Render();FocusStep(EditStep.Rest);host.Say($"{CockpitWords.Name(control)} is as it was saved.");host.Changed();}
     void Save_Click(object sender,RoutedEventArgs e)=>Try(()=>
     {
         var draft=Open!;var changes=new Dictionary<string,Assignment?>{[control.Id]=draft.Value};
-        if(draft.TakenFrom is {} other)changes[other.Id]=null;
+        if(draft.TakenFrom is {} other&&Takes(draft,other.Id))changes[other.Id]=null;
         var before=Saved(control.Id);
-        try{profile=store.Save(profile!.Id,profile.Revision,changes);}
+        try{profile=store.Save(profile!.Id,profile.Revision,changes);ground[profile.Id]=profile;}
         catch(StaleProfileException){RefreshProfiles(profile!.Id);host.Say("This profile was changed by another copy of the app. It was read again and your change is still unsaved.");return;}
         lastSaves[(profile.Id,control.Id)]=before==null?"Saved. Before: nothing.":"Saved. Before: "+Describe(before.ActionId).Title+".";
         drafts.Remove((profile.Id,control.Id));RefreshProfiles(profile.Id);FocusStep(EditStep.Rest);host.Say($"{CockpitWords.Name(control)} saved in {profile.Name}. Nothing was sent.");
@@ -302,20 +333,21 @@ public partial class CockpitView : UserControl
             var used=applied;
             ProfileList.Fill(profiles.Select(x=>new ProfileRow(x,used?.Profile.Id==x.Id?"Applied":"",Pending(x,used))).ToArray());
             ProfileList.SelectedItem=ProfileList.Items.OfType<ProfileRow>().FirstOrDefault(x=>x.Profile.Id==profile?.Id);
-            ProfilesNote.Text=store.Unreadable.Count==0?"":store.Unreadable.Count==1?"1 Cockpit file could not be read. It was left as it is.":$"{store.Unreadable.Count} Cockpit files could not be read. They were left as they are.";
+            ProfilesNote.Text=unreadable.Length==0?"":unreadable.Length==1?"1 Cockpit file could not be read. It was left as it is.":$"{unreadable.Length} Cockpit files could not be read. They were left as they are.";
             DeviceName.Text=device.Name;
             Title.Text=profile==null?device.Name:device.Name+" / "+profile.Name;
             Subtitle.Text=device.Product+(profile==null?"":used?.Profile.Id==profile.Id?"  ·  Applied profile":"");
-            Story.Visibility=ProfileMenu.Visibility=FlightButton.Visibility=Shown(profile!=null);NoProfile.Visibility=Shown(profile==null);
-            RenderPanel();
-            var damaged=DamagedProfiles.Length;FirstProfileButton.Visibility=Shown(damaged==0);DamagedActions.Visibility=Shown(damaged>0);
+            Story.Visibility=PanelTools.Visibility=ProfileMenu.Visibility=FlightButton.Visibility=Shown(profile!=null);NoProfile.Visibility=Shown(profile==null);
+            Panel.Alone=opened||profile==null;AllButton.Visibility=Shown(opened&&profile!=null);StoryScroll.Visibility=Shown(opened&&profile!=null);PanelRow.Height=Panel.Alone?GridLength.Auto:new(1,GridUnitType.Star);StoryRow.Height=Panel.Alone?new(1,GridUnitType.Star):GridLength.Auto;
+            RenderPanel();MapHint.Text=Panel.Alone||device.Controls.Any(x=>Planned(x.Id)!=null)?"":"Nothing is assigned yet. Pick a switch, the lever or a position of the selector.";
+            var damaged=DamagedProfiles.Length;FirstProfileButton.Visibility=Shown(damaged==0);DamagedActions.Visibility=Shown(damaged>0);RemovedButton.Visibility=Shown(profile==null&&store.Removed(device.Id).Count>0);
             if(profile==null)
             {
-                NoProfileTitle.Text=damaged==0?"This panel has no profile yet.":damaged==1?"1 profile could not be read.":$"{damaged} profiles could not be read.";
+                NoProfileControl.Text=opened?CockpitWords.Name(control)+"  ·  "+control.Place:"";NoProfileTitle.Text=damaged==0?"This panel has no profile yet.":damaged==1?"1 profile could not be read.":$"{damaged} profiles could not be read.";
                 NoProfileText.Text=damaged==0?"A profile says what each switch does. You can set it up without the panel connected.":"The console found the file but cannot use it. It may be damaged, or saved by a newer version. It was left as it is.";
             }
             else RenderStory();
-            ShowNow();
+            NoticeEdit();ShowNow();
         }
         finally{rendering=false;}
     }
@@ -326,11 +358,16 @@ public partial class CockpitView : UserControl
     {
         foreach(var item in device.Controls)
         {
-            var key=Panel.Keys[item.Id];key.IsEnabled=profile!=null;key.IsChecked=profile!=null&&item.Id==control.Id;
+            var key=Panel.Keys[item.Id];key.IsChecked=opened&&item.Id==control.Id;
             var planned=profile==null?null:Planned(item.Id);key.Assigned=planned!=null;key.Unsaved=profile!=null&&IsDirty(item.Id);
             var effect=planned==null?"nothing assigned":Describe(planned.ActionId).Title;
-            AutomationProperties.SetName(key,$"{CockpitWords.Name(item)}, {item.Place}, {effect}{(key.Unsaved?", not saved":"")}");key.ToolTip=planned==null?null:effect;
+            AutomationProperties.SetName(key,$"{CockpitWords.Name(item)}, {item.Place}, {effect}{(key.Unsaved?", not saved":"")}");key.ToolTip=planned==null?null:effect;key.Does=planned==null?"":effect;
         }
+    }
+    /// <summary>A question starts right under the rising edge of the panel, and the sentence under its lowest corner.</summary>
+    void Lift(bool asking)
+    {
+        var rise=asking&&Panel.ActualWidth>0?Math.Floor(PanelDrawing.Rise(Panel.ActualWidth,Panel.ActualWidth*5/11)):0;StoryScroll.Margin=new(0,12-rise,0,0);SentenceSide.Margin=new(0,rise,asking?20:0,0);
     }
     (string Profile,string Control,EditStep Step) drawn;
     void RenderStory()
@@ -339,7 +376,7 @@ public partial class CockpitView : UserControl
         var value=draft is {HasAnswer:true}?draft.Value:Planned(control.Id);
         foreach(var (panel,when) in new (FrameworkElement,EditStep)[]{(WhatStep,EditStep.What),(MoveStep,EditStep.Move),(HowStep,EditStep.How),(WhenStep,EditStep.When),(SentStep,EditStep.Sent),(KeyStep,EditStep.Key),(TryStep,EditStep.Try),(KeepStep,EditStep.Keep)})panel.Visibility=Shown(step==when);
         QuestionSide.Visibility=StepBar.Visibility=Shown(asking);RestActions.Visibility=Shown(!asking);
-        QuestionColumn.Width=new GridLength(asking?6:0,GridUnitType.Star);SentenceSide.Margin=new Thickness(0,0,asking?20:0,0);
+        QuestionColumn.Width=new GridLength(asking?6:0,GridUnitType.Star);Lift(asking);
         if(asking)Progress.Fill(Enumerable.Range(0,4).Select(i=>(Brush)FindResource(i<=Stage(step)?"Amber":"PanelEdge")).ToArray());
         RenderSentence(draft,value,step,dirty);
         IssueList.Fill(step is EditStep.What or EditStep.Move or EditStep.Key or EditStep.Try?[]:Issues(value).Select(x=>CockpitWords.Issue(x,Title_)).ToArray());
@@ -382,7 +419,7 @@ public partial class CockpitView : UserControl
     {
         var saved=Saved(control.Id);
         if(!dirty)SavedText.Text=string.Join(" ",new[]{lastSaves.GetValueOrDefault((profile!.Id,control.Id),""),saved==null?"":"Sends "+CockpitWords.Route(saved,Button(saved))+"."}.Where(x=>x.Length>0));
-        var giver=dirty?null:drafts.Where(x=>x.Key.Profile==profile!.Id&&x.Value.TakenFrom?.Id==control.Id).Select(x=>x.Key.Control).FirstOrDefault();
+        var giver=dirty?null:GivenTo(control.Id);
         if(giver!=null)SavedText.Text=$"Its action moves to {CockpitWords.Name(device.Control(giver)!)} when you save that change.";
         var inUse=applied?.Profile.Assignments.GetValueOrDefault(control.Id) is {} used&&applied.Profile.Id==profile!.Id&&used.Equals(value);
         if(!dirty&&value!=null&&!inUse)SavedText.Text+=" Not in use yet.";

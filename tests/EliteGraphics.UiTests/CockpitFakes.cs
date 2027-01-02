@@ -16,7 +16,10 @@ internal sealed class FakeCockpit : IPanelPort,IJoystickPort,IKeyboardPort,IGame
     public ConcurrentDictionary<string,bool> Ship{get;}=new(new Dictionary<string,bool>{["ToggleCargoScoop"]=false,["NightVisionToggle"]=false});
     public Dictionary<string,string> Heard{get;}=[];
 
-    public CockpitPorts Ports=>new(){Panel=this,Joystick=this,Keyboard=this,Game=this,Ship=this,Mappers=this};
+    public CockpitPorts Ports=>new(){Panel=this,Joystick=this,Keyboard=this,Game=this,Ship=this,Mappers=this,Input=Inputs};
+    public FakeInputs Inputs{get;}=new();
+    /// <summary>The selector between two stops, where no contact is closed.</summary>
+    public void Between(){foreach(var x in positions.Keys.Where(x=>x.StartsWith("IGNITION")).ToArray())positions[x]=Position.Unknown;reports.Enqueue(new(TimeProvider.System.GetTimestamp(),new Dictionary<string,Position>(positions)));}
     public void Move(string control,Position to)
     {
         if(control.StartsWith("IGNITION"))foreach(var x in positions.Keys.Where(x=>x.StartsWith("IGNITION")).ToArray())positions[x]=Position.Off;

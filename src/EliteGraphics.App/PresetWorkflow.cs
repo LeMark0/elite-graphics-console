@@ -18,21 +18,15 @@ public partial class MainWindow
         foreach(var box in EditorTextBoxes())box.TextChanged+=(_,_)=>RefreshDirty();
         foreach(var box in EditorCombos())box.SelectionChanged+=(_,_)=>RefreshDirty();
         foreach(var box in new[]{VsyncBox,LimitBox}){box.Checked+=(_,_)=>RefreshDirty();box.Unchecked+=(_,_)=>RefreshDirty();}
+        PreviewKeyDown+=StepKeys;GraphicsTools.Undo+=()=>StepGraphics(true);GraphicsTools.Redo+=()=>StepGraphics(false);GraphicsTools.History+=()=>GraphicsHistory_Open();
     }
     void RefreshDirty(){if(!loading&&selected!=null)RenderHeader();}
     bool ConfirmLeave()=>!IsDirty||CreateUnsavedDialog().ShowDialog()==true;
     void FinishSave(ProfileRevision profile){currentWorkspace=false;draftFiles=null;editorKey=EditorKey();if(filter!="ALL"&&filter!=profile.Mode)filter="ALL";RefreshLibrary(profile.Id);MainTabs.SelectedItem=ConfigureTab;}
     void UpdatePreset_Click(object sender,RoutedEventArgs e)=>Guard(()=>{NoRecording();NeedSavedPreset();if(!IsDirty)return;var files=Edited();if(!ReviewSave(selectedFiles!,files,selected!.Name,(string)ModeBox.SelectedItem,NotesBox.Text,"SAVED REVISION",true))return;FinishSave(store.Update(selected!.Id,(string)ModeBox.SelectedItem,files,selectedDefinitions,selected.GameBuild,NotesBox.Text));});
     void ForkPreset_Click(object sender,RoutedEventArgs e)=>Guard(()=>{NoRecording();NeedSelection();var name=Prompt("Fork this preset","New preset name",selected!.Name+" Copy");if(name==null)return;var files=selected!.Historical?selectedFiles!:Edited();if(!ReviewSave(selectedFiles!,files,name,(string)ModeBox.SelectedItem,NotesBox.Text,"SOURCE PRESET"))return;FinishSave(store.Fork(name,(string)ModeBox.SelectedItem,files,selectedDefinitions,selected.GameBuild,NotesBox.Text,selected.Id,selected.Historical));});
-    void DiscardPreset_Click(object sender,RoutedEventArgs e)=>Guard(()=>{NeedSelection();terminalRows=[];TerminalNotes.Text="";if(currentWorkspace){draftFiles=null;LoadDraftControls(selectedFiles!);NotesBox.Text="";editorKey=EditorKey();RefreshDirty();UpdateInventory();}else LoadProfile(selected!);});
-    void HiRes_Click(object sender,RoutedEventArgs e)=>Guard(()=>{NoRecording();NeedSelection();var files=Edited();GraphicsModel.SetTexture(files,selectedDefinitions,"Planets",4096);GraphicsModel.SetTexture(files,selectedDefinitions,"GalaxyBackground",4096);AcceptDraft(files);});
-    void History_Click(object sender,RoutedEventArgs e)=>Guard(()=>
-    {
-        NeedSavedPreset();var window=Dialog("Preset history",720,460);var panel=new DockPanel{Margin=new Thickness(24)};window.Content=panel;
-        var view=new Button{Content="View selected revision",HorizontalAlignment=HorizontalAlignment.Right};DockPanel.SetDock(view,Dock.Bottom);panel.Children.Add(view);
-        var list=new ListBox{ItemsSource=store.History(selected!.Id),DisplayMemberPath="DisplayName"};panel.Children.Add(list);list.SelectedIndex=0;
-        view.Click+=(_,_)=>Guard(()=>{if(list.SelectedItem is not ProfileRevision revision||!ConfirmLeave())return;window.DialogResult=true;LoadProfile(revision);});window.ShowDialog();
-    });
+    void DiscardPreset_Click(object sender,RoutedEventArgs e)=>Guard(()=>{NeedSelection();var before=DraftNow;terminalRows=[];TerminalNotes.Text="";if(currentWorkspace){draftFiles=null;LoadDraftControls(selectedFiles!);NotesBox.Text="";editorKey=EditorKey();RefreshDirty();UpdateInventory();}else LoadProfile(selected!);GraphicsSteps.Did("Discard changes",before,selectedFiles!);RenderHeader();});
+    void HiRes_Click(object sender,RoutedEventArgs e)=>Guard(()=>{NoRecording();NeedSelection();var files=Edited();GraphicsModel.SetTexture(files,selectedDefinitions,"Planets",4096);GraphicsModel.SetTexture(files,selectedDefinitions,"GalaxyBackground",4096);AcceptDraft(files,"Both textures to 4096 px");});
     void LoadDraftControls(FileSet files)
     {
         // Load through the same mapping as saved presets, retaining the immutable source.

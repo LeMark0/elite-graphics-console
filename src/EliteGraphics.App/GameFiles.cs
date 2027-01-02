@@ -151,7 +151,7 @@ public partial class MainWindow
         SettingsSearch.IsEnabled=CategoryBox.IsEnabled=InspectOlder.IsEnabled=InspectDefaults.IsEnabled=!editing||!InlinePending;
         HeaderApplyButton.Visibility=PresetActions.Visibility=Show(editing);EditCopyButton.Visibility=Show(!editing);
         if(recoveryNeeded)SetOutcome("An apply was interrupted. "+(gameIsRunning==false?"Restore":"Close Elite, then restore")+" the previous files before continuing.",restore:true,warning:true);
-        if(editing)RenderEditorHeader(draft,error,dirty);else RenderGameHeader(draftApplied);
+        if(editing){RenderEditorHeader(draft,error,dirty);RenderGraphicsSteps();}else RenderGameHeader(draftApplied);
         RenderRail(dirty,draftApplied);RenderFlight(dirty,draftApplied);
         RenderEvidence(editing?draft:checkedGameFiles);
         RenderRecordTarget();

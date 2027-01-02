@@ -605,6 +605,17 @@ static partial class CockpitTests
             c.PanelLost=true;c.Panels=0;c.Clock.Advance(1100);Is(c.Now.Controls["COWL"].Position,Position.Unknown);Is(c.Now.State,FlightState.Watching);c.Panels=1;c.Clock.Advance(1100);c.Report();c.Clock.Advance(10);Is(c.Now.Controls["COWL"].Position,Position.On);
             Is(c.Sent,"");Is(c.JoystickOpens,0);c.Flight.Stop();Is(c.Now.State,FlightState.Off);Is(c.OpenPanels,0);c.Flight.Watch("nothing");Is(c.Now.State,FlightState.Off);
         });
+        test("Cockpit flight: what the latest report says stands beside the last stop, and moves nothing",()=>
+        {
+            static string Both(Cockpit c,string id)=>c.Now.Controls[id].Position+"/"+c.Now.Controls[id].Reported;
+            var c=new Cockpit();c.Flight.Watch("pz55");Is(Both(c,"GEAR"),"Unknown/Unknown");void Turn(string? to){foreach(var x in DeviceTypes.Pz55.Controls.Where(x=>x.Kind==ControlKind.Detent))c.Set(x.Id,to==null?Position.Unknown:x.Id==to?Position.On:Position.Off);c.Report();c.Clock.Advance(20);}
+            c.Set("GEAR",Position.On);Turn("IGNITION.L");Is(Both(c,"IGNITION.L"),"On/On");Is(Both(c,"GEAR"),"On/On");var told=0;c.Flight.Changed+=()=>told++;Turn(null);Is(Both(c,"IGNITION.L"),"On/Unknown");Is(Both(c,"IGNITION.R"),"Off/Unknown");True(told>0,"worth a new drawing");Is(c.Now.LastMoved,null);
+            c.Set("GEAR",Position.Unknown);c.Report();c.Clock.Advance(20);Is(Both(c,"GEAR"),"On/Unknown");Turn("IGNITION.R");Is(Both(c,"IGNITION.L"),"Off/Off");Is(Both(c,"IGNITION.R"),"On/On");c.Set("GEAR",Position.Off);c.Report();c.Clock.Advance(20);Is(Both(c,"GEAR"),"Off/Off");
+            c.PanelLost=true;c.Panels=0;c.Clock.Advance(1100);Is(Both(c,"IGNITION.R"),"Unknown/Unknown");
+            // In use: the same words on the wire, with and without a report between the stops.
+            string Sent(bool between){var f=new Cockpit(("IGNITION.L",Joy(heat,PressMode.EveryFlip)),("GEAR",Joy("ChargeECM",PressMode.Hold))).Start();var all="";void Go(string from,string to){f.Set(from,Position.Off);if(between){f.Set(from,Position.Unknown);f.Report();f.Clock.Advance(50);all+=f.Sent;Is(Both(f,from),"On/Unknown");f.Set(from,Position.Off);}f.Set(to,Position.On);f.Report();f.Clock.Advance(200);all+=f.Sent+";";}Go("IGNITION.OFF","IGNITION.L");Go("IGNITION.L","IGNITION.R");Go("IGNITION.R","IGNITION.L");return all;}
+            Is(Sent(true),Sent(false));True(Sent(true).Contains('+'));
+        });
         test("Cockpit flight: Use after Watch still waits for a report of its own",()=>
         {
             var c=new Cockpit();c.Flight.Watch("pz55");c.Report();c.Clock.Advance(1000);c.Flight.Use(c.Applied);c.Clock.Advance(1000);Is(c.Now.State,FlightState.Starting);Is(c.Closed,"FirstReport");c.Flip("COWL");Is(c.Sent,"");Is(c.Now.State,FlightState.On);c.Flip("COWL");Is(c.Sent,"");c.Flip("COWL");Is(c.Sent,"+1");

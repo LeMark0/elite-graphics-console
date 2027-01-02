@@ -63,7 +63,7 @@ public partial class MainWindow
             FlightState.Stopping=>"No new key or button is sent. The console is still letting go.",
             FlightState.Starting or FlightState.On when !now.Ready=>"Nothing is sent now. "+(waits==null?"":FlightWords.Reason(waits,CockpitModule.TitleOf(waits.Subject))),
             FlightState.Stopped when now.Cause!=StopCause.User=>FlightWords.Stopped(now.Cause)+" Turn the switches on again in Cockpit.",
-            _=>CockpitModule.DamagedNote is {Length:>0} damaged?damaged:CockpitModule.AppliedIsOlder?"A newer save of this profile is not applied.":CockpitModule.UnsavedCount switch{0=>"",1=>"1 unsaved change is not included.",var n=>$"{n} unsaved changes are not included."}
+            _=>CockpitModule.DamagedNote is {Length:>0} damaged?damaged:CockpitModule.AppliedIsOlder?"A newer save of this profile is not applied.":CockpitModule.UnsavedCount switch{0=>CockpitModule.ControllerNote,1=>"1 unsaved change is not included.",var n=>$"{n} unsaved changes are not included."}
         };
         return new("switch","Cockpit",name??"No applied profile",$"{panel}. {(now.Stalled?"Not answering":now.Held.Count>0?"Switches off":FlightWords.Short(now))}.",problem);
     }

@@ -3,7 +3,8 @@ using EliteGraphics.Core.Cockpit;
 static partial class CockpitTests
 {
     static Dictionary<string,Assignment?> Change(params (string Control,Assignment? Value)[] all)=>all.ToDictionary(x=>x.Control,x=>x.Value);
-    static string[] Files(string root)=>Directory.GetFiles(root,"*",SearchOption.AllDirectories).Where(x=>Path.GetFileName(x)!=".lock").ToArray();
+    /// <summary>Without the lock and the versions, which have tests of their own.</summary>
+    static string[] Files(string root)=>Directory.GetFiles(root,"*",SearchOption.AllDirectories).Where(x=>Path.GetFileName(x)!=".lock"&&!x.Contains(Path.DirectorySeparatorChar+"history"+Path.DirectorySeparatorChar)).ToArray();
 
     static void Store(Action<string,Action> test)
     {

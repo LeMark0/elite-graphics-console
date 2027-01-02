@@ -15,8 +15,9 @@ using EliteGraphics.Core.Cockpit;
 internal static class UiTests
 {
     [STAThread]
-    static int Main()
+    static int Main(string[] only)
     {
+        if(Journeys.Killed(only))return 0;
         var root=Path.Combine(Path.GetTempPath(),"egc-ui-"+Guid.NewGuid().ToString("N")[..8]);Directory.CreateDirectory(root);
         var game=Path.Combine(root,"game");var graphics=Path.Combine(root,"Frontier Developments","Elite Dangerous","Options","Graphics");Directory.CreateDirectory(game);Directory.CreateDirectory(graphics);
         File.WriteAllText(Path.Combine(game,"VersionInfo.txt"),"{\"Version\":\"test\"}");
@@ -44,7 +45,12 @@ internal static class UiTests
             window=Open(root,()=>false);
             object? Call(string name,params object?[] args)=>typeof(MainWindow).GetMethod(name,BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,args);
             T Field<T>(string name)=>(T)typeof(MainWindow).GetField(name,BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(window)!;
-            Assert(Field<TextBlock>("AppVersionText").Text=="ELITE CONSOLE  /  "+typeof(MainWindow).Assembly.GetName().Version!.ToString(3),"Status bar shows the running assembly version");
+            // The build says which version this is, apart from the program, so that both cannot lose the same part of it.
+            var release=typeof(UiTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(x=>x.Key=="ReleaseVersion").Value!;
+            Assert(release.Length>0&&Field<TextBlock>("AppVersionText").Text=="ELITE CONSOLE  /  "+release,"Status bar shows the whole version of the release: "+Field<TextBlock>("AppVersionText").Text);
+            Assert(AppVersion.Text("2.0.0-rc.1+0123abcd",new(2,0,0,0))=="2.0.0-rc.1"&&AppVersion.Text("2.0.0",new(2,0,0,0))=="2.0.0"&&AppVersion.Text("2.0.0-rc.1",new(2,0,0,0))!=AppVersion.Text("2.0.0",new(2,0,0,0)),"A release candidate is not the release, and build metadata is left out");
+            Assert(AppVersion.Text(null,new(2,0,0,0))=="2.0.0"&&AppVersion.Text("+0123abcd",new(2,0,0,0))=="2.0.0"&&AppVersion.Text(null,null)=="unknown version","Without a product version the numbers of the assembly are shown");
+            foreach(var (width,height) in new[]{(1120,760),(1440,940)}){window.Width=width;window.Height=height;Pump();var label=Field<TextBlock>("AppVersionText");var status=Field<TextBlock>("StatusText");Assert(label.IsVisible&&label.TranslatePoint(new(label.ActualWidth,0),window).X<=window.ActualWidth&&label.TranslatePoint(new(0,0),window).X>=status.TranslatePoint(new(status.ActualWidth,0),window).X,$"The whole version fits at {width}");}
             Assert(window.Title=="Elite Console"&&Visuals<TextBlock>(window).Any(x=>x.Text=="ELITE  /  CONSOLE")&&typeof(MainWindow).Assembly.GetName().Name=="EliteGraphicsConsole","The visible name is Elite Console and the program file keeps its name");
             Assert(Field<TextBlock>("ProfileTitle").Text=="Game files"&&Field<ListBox>("ProfilesList").SelectedItem==null,"Launch shows the read-only game files, not an editor");
             Field<ListBox>("ProfilesList").SelectedIndex=0;Pump();
@@ -81,9 +87,10 @@ internal static class UiTests
             Assert(Row("HMD image quality").Entry.Value=="1.1"&&Row("Anti-aliasing").Entry.Value=="0","Saved revision reloads edited values");
             Capture(window,Path.Combine(root,"settings.png"),1440,940);
             Capture(window,Path.Combine(root,"settings-small.png"),1120,760);
-            var more=Visuals<Menu>(window).Single().Items.OfType<MenuItem>().Single();more.IsSubmenuOpen=true;Pump();
-            var popup=(Popup)more.Template.FindName("PART_Popup",more);Assert(popup.IsOpen&&more.Items.OfType<MenuItem>().Count()==5,"Terminal menu opens with all maintenance actions");
-            CaptureElement((FrameworkElement)popup.Child,Path.Combine(root,"more-menu.png"));more.IsSubmenuOpen=false;Pump();
+            // Windows opens no menu on a locked desktop, so the popup is opened here and not through the mouse.
+            var more=Visuals<Menu>(window).Single().Items.OfType<MenuItem>().Single();var popup=(Popup)more.Template.FindName("PART_Popup",more);popup.SetCurrentValue(Popup.IsOpenProperty,true);Pump();
+            Assert(popup.IsOpen&&more.Items.OfType<MenuItem>().Count()==4,"Terminal menu opens with all maintenance actions");
+            CaptureElement((FrameworkElement)popup.Child,Path.Combine(root,"more-menu.png"));popup.SetCurrentValue(Popup.IsOpenProperty,false);Pump();
             var settingsGrid=Field<DataGrid>("SettingsGrid");Assert(settingsGrid.Columns.Select(c=>c.Header.ToString()).SequenceEqual(new[]{"SETTING","GAME FILES","EDITOR"})&&settingsGrid.Columns.Sum(c=>c.ActualWidth)<=settingsGrid.ActualWidth,"Setting, game and editor columns fit minimum window width");
             var labelRow=Field<List<TerminalSetting>>("terminalRows").Single(r=>r.Entry.Path.Contains("LocalisationName"));
             Assert(!labelRow.Editable&&labelRow.ReferenceVisibility==Visibility.Visible&&labelRow.TextVisibility==Visibility.Collapsed&&labelRow.Entry.DisplayValue=="Ultra","Localisation metadata displays a readable read-only value");
@@ -144,7 +151,7 @@ internal static class UiTests
         }
         catch(Exception ex){failures++;Console.WriteLine("FAIL "+(ex.InnerException??ex));}
         finally{if(window!=null)Abandon(window);}
-        foreach(var (name,journey) in Journeys.All)
+        foreach(var (name,journey) in Journeys.All.Where(x=>only.Length==0||only.Contains(x.Name)))
             try{journey(new Journeys(Path.Combine(root,name),Assert));}
             catch(Exception ex){failures++;Console.WriteLine($"FAIL {name}: "+(ex.InnerException??ex));}
         app.Shutdown();
@@ -184,7 +191,7 @@ internal static class UiTests
     {
         for(var i=0;i<VisualTreeHelper.GetChildrenCount(root);i++){var child=VisualTreeHelper.GetChild(root,i);if(child is T found)yield return found;foreach(var nested in Visuals<T>(child))yield return nested;}
     }
-    static void CaptureElement(FrameworkElement element,string path)
+    internal static void CaptureElement(FrameworkElement element,string path)
     {
         var bitmap=new RenderTargetBitmap((int)Math.Ceiling(element.ActualWidth),(int)Math.Ceiling(element.ActualHeight),96,96,PixelFormats.Pbgra32);bitmap.Render(element);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using var stream=File.Create(path);encoder.Save(stream);
     }

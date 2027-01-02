@@ -31,7 +31,7 @@ public partial class FlightView : UserControl
     /// <summary>The exact rows the pilot ticked. Another row, source or copy needs a new tick.</summary>
     readonly HashSet<SetupRow> agreed=[];
     CockpitStore store=null!;CockpitSources sources=null!;CockpitHost host=null!;CockpitFlight flight=null!;BindingsSetup setup=null!;DeviceType device=null!;
-    CockpitProfile? profile;BindingsSnapshot bindings=null!;VJoyInfo vjoy=null!;SetupPlan? plan;IReadOnlyList<SetupRow>? drawnRows;SetupProblem? drawnFor;SetupReceipt? receipt;FlightStage stage;string copyName="";bool typedName,rendering;
+    CockpitProfile? profile;BindingsSnapshot bindings=null!;VJoyInfo vjoy=null!;SetupPlan? plan;IReadOnlyList<SetupRow>? drawnRows;SetupProblem? drawnFor;SetupReceipt? receipt;FlightStage stage;string copyName="",named="";bool typedName,rendering;
     internal event Action? Closed,Touched;
     public FlightView(){InitializeComponent();notBegunBeat.Tick+=(_,_)=>{if(ReferenceEquals(flight.Now,notBegun))return;NotBegun(null);Render();};}
 
@@ -51,12 +51,14 @@ public partial class FlightView : UserControl
     void Read()
     {
         bindings=sources.Bindings();vjoy=sources.VJoy();receipt=setup.Last();
+        // A typed name was for a copy of the preset that was there.
+        if(bindings.State==ReadState.Ready){if(named!=bindings.PresetName)typedName=false;named=bindings.PresetName;}
         if(!typedName)copyName=setup.SuggestName(bindings);
         MakePlan();
     }
     void MakePlan()
     {
-        var before=plan;plan=copyName.Length==0?null:setup.Plan(profile!,bindings,vjoy,store.Joystick,copyName);
+        var before=plan;planned=new(profile!,false,store.Joystick.Saved);plan=copyName.Length==0?null:setup.Plan(profile!,bindings,vjoy,store.Joystick,copyName);
         if(before?.TargetFile!=plan?.TargetFile||before?.SourceFile!=plan?.SourceFile||before?.SourceFingerprint!=plan?.SourceFingerprint||before?.TargetReceipt!=plan?.TargetReceipt||before?.TargetHash!=plan?.TargetHash){agreed.Clear();drawnRows=null;}
         agreed.IntersectWith(plan?.Rows??[]);See();
     }
@@ -88,7 +90,7 @@ public partial class FlightView : UserControl
     }).ToArray();
 
     // ---- Actions
-    void Try(Action action){try{action();}catch(SetupException ex){host.Say(FlightWords.Problem(ex.Problem));Read();}catch(Exception ex){host.Say(ex.Message);}Render();Touched?.Invoke();}
+    void Try(Action action){try{action();}catch(SetupException ex){host.Say(FlightWords.Problem(ex.Problem));profile=store.Profiles(device.Id).FirstOrDefault(x=>x.Id==profile!.Id)??profile;Read();}catch(Exception ex){host.Say(ex.Message);}Render();Touched?.Invoke();}
     void Back_Click(object sender,RoutedEventArgs e)=>Closed?.Invoke();
     void Stage_Click(object sender,RoutedEventArgs e)
     {
@@ -109,7 +111,16 @@ public partial class FlightView : UserControl
         // New rows take the focus away from the tick that made them.
         if(!ReferenceEquals(had,SetupRows.ItemsSource)){SetupRows.UpdateLayout();var at=SetupRows.Items.OfType<SetupLine>().ToList().FindIndex(x=>x.Row.Equals(line.Row));if(at>=0)((UIElement)SetupRows.ItemContainerGenerator.ContainerFromIndex(at)).MoveFocus(new TraversalRequest(FocusNavigationDirection.First));}
     }
-    void Write_Click(object sender,RoutedEventArgs e)=>Try(()=>{if(FlightWords.IsLive(flight.Now))return;receipt=setup.Write(plan!,agreed);typedName=false;Read();host.Say($"{receipt.PresetName} is written. Your own preset was not changed.");});
+    /// <summary>The profile and the joystick numbers this plan was made with.</summary>
+    PanelUse? planned;
+    /// <summary>Null when the store no longer has the profile or the numbers of this plan. Otherwise nobody changes them until the answer is disposed.</summary>
+    IDisposable? HoldIfStill()
+    {
+        var held=store.Hold();var same=false;
+        try{store.ReloadButtons();same=store.Profiles(device.Id).FirstOrDefault(x=>x.Id==profile!.Id) is {} now&&new PanelUse(now,false,store.Joystick.Saved).Equals(planned);return same?held:null;}
+        finally{if(!same)held.Dispose();}
+    }
+    void Write_Click(object sender,RoutedEventArgs e)=>Try(()=>{if(FlightWords.IsLive(flight.Now))return;receipt=setup.Write(plan!,agreed,HoldIfStill);typedName=false;Read();host.Say($"{receipt.PresetName} is written. Your own preset was not changed.");});
     void Undo_Click(object sender,RoutedEventArgs e)=>Try(()=>{if(receipt==null||FlightWords.IsLive(flight.Now))return;
         // A copy changed after a crash is not ours to put back. Undo only forgets it.
         if(receipt.State==ReceiptState.Unfinished){try{setup.Undo(receipt.Id);}catch(SetupException ex) when(ex.Problem==SetupProblem.ChangedSince){}typedName=false;Read();host.Say("The changed copy was left as it is. You can write a new one.");return;}
@@ -173,7 +184,8 @@ public partial class FlightView : UserControl
         return $"In this copy, {TitleOf(x.ActionId)} and {TitleOf(x.OtherId)} would react to the same key or button.";
     }
     string WayOut=>plan!.Problem!=SetupProblem.CopyConflict?" Tick the other replacement too, or change one of them.":plan.AnotherNameHelps?" Change one of them, or use another name for the copy.":" Change one of them.";
-    int? SavedOn(SetupRow row)=>row.State==SetupState.AlreadyThere&&(outcome?.Conflicts??[]).Any(x=>x.Unnumbered==row.ActionId)?null:store.Joystick.Saved.GetValueOrDefault(row.ActionId) is {} saved&&saved.Button==row.After.JoystickButton?saved.Device:null;
+    /// <summary>The device a button is saved on. A slot without a number that may be heard from any vJoy gets none, whatever its state.</summary>
+    int? SavedOn(SetupRow row)=>row.After.DeviceIndex==null&&(outcome?.Conflicts??[]).Any(x=>x.Unnumbered==row.ActionId)?null:store.Joystick.Saved.GetValueOrDefault(row.ActionId) is {} saved&&saved.Button==row.After.JoystickButton?saved.Device:null;
     void DrawRows(){if(drawnRows!=null&&drawnRows.Equals(plan?.Rows)&&drawnFor==outcome?.Problem)return;drawnRows=plan?.Rows;drawnFor=outcome?.Problem;SetupRows.ItemsSource=plan?.Rows.Select(x=>new SetupLine(x,TitleOf(x.ActionId),agreed.Contains(x),SavedOn(x))).ToArray();}
     void RenderSetupState()
     {
@@ -185,7 +197,7 @@ public partial class FlightView : UserControl
         // Said for the ticks as they are now. Without a write nothing is lost.
         string Lost(IReadOnlyList<SetupRow> rows)=>string.Join(", ",rows.Select(x=>$"{TitleOf(x.ActionId)} on {SetupLine.Says(x,null)}"));
         var gone=WriteButton.IsEnabled?outcome!.Leaves:[];var missing=WriteButton.IsEnabled?outcome!.NotCarried.Where(x=>gone.All(y=>y.ActionId!=x.ActionId||!y.After.Equals(x.After))).ToArray():[];var saved=gone.Concat(missing).Any(x=>plan!.KeptBy(x)!=null);
-        SetupLeaves.Text=(gone.Count==0?"":"This update takes out what an earlier one put in the copy: "+Lost(gone)+". ")+(missing.Length==0?"":$"{bindings.PresetName} has what this copy will not: "+Lost(missing)+". ")+(saved?"Tick it above to keep it.":gone.Count>0&&missing.Length==0?"To keep it, use another name.":"");
+        SetupLeaves.Text=(gone.Count==0?"":"This update takes out what an earlier one put in the copy: "+Lost(gone)+". ")+(missing.Length==0?"":$"{bindings.PresetName} has what this copy will not: "+Lost(missing)+". ")+(WriteButton.IsEnabled&&outcome!.MapLeaves.Count>0?"It also takes out changes for a stick or throttle: "+string.Join(", ",outcome.MapLeaves.Select(x=>TitleOf(x.Id.ActionId)).Distinct())+". ":"")+(saved?"Tick it above to keep it.":gone.Count>0&&missing.Length==0?"To keep it, use another name.":"");
         var problem=outcome?.Problem is {} now and not(SetupProblem.None or SetupProblem.NothingToDo)?now:plan?.Problem??SetupProblem.None;
         SetupWarning.Text=IsDone(FlightStage.Setup)?"":live?"Stop the switches before you change the copy.":plan==null?"Enter a name for the copy.":outcome is{Problem:SetupProblem.CopyConflict}?string.Join(" ",outcome.Conflicts.Select(Clash))+WayOut:problem is not(SetupProblem.None or SetupProblem.NothingToDo)?FlightWords.Problem(problem):blocked.Length>0?string.Join(", ",blocked)+" cannot be written. Open the switch to see why."+(waiting.Length>0?" Tick a key to replace it in the copy.":""):waiting.Length>0?"Tick a key to replace it in the copy. A switch whose key stays as it is will not work in Elite.":plan.AssumedDevice?"Your preset has no vJoy binding yet, so the console assumes how Elite names it. Check it in Elite before you fly.":"";
     }

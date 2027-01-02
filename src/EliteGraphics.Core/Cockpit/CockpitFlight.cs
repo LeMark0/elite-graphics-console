@@ -8,8 +8,11 @@ public sealed record GateState(Gate Gate,bool Ok,string? Subject);
 public enum FlightState { Off, Watching, Starting, On, Stopping, Stopped }
 public enum StopCause { None, User, PanelLost, MapperStarted, OutputFailed, JoystickLost, GameClosed, BindingsChanged, ProfileChanged, Suspended, Closing, Failed }
 
-/// <summary>ShipReason says why Ship is null: Unknown or Stale. LastAt is Unix time in milliseconds, 0 before the first step.</summary>
-public sealed record ControlReading(string ControlId,Position Position,bool? Ship,bool Waiting,Step Last,long LastAt,HeldReason ShipReason);
+/// <summary>
+/// Position is the last stop the control is known to have reached, which is what a flip is judged by. Reported is what the latest report says: Unknown before the first one and between two stops.
+/// ShipReason says why Ship is null: Unknown or Stale. LastAt is Unix time in milliseconds, 0 before the first step.
+/// </summary>
+public sealed record ControlReading(string ControlId,Position Position,bool? Ship,bool Waiting,Step Last,long LastAt,HeldReason ShipReason,Position Reported=Position.Unknown);
 
 public sealed record FlightSnapshot
 {
@@ -96,6 +99,8 @@ public sealed class CockpitFlight : IDisposable
     bool firstReport,wrongPanel;
     string? lastMoved;
     readonly Dictionary<string,Position> positions=[];
+    /// <summary>For the screen only. Nothing is decided by it.</summary>
+    IReadOnlyDictionary<string,Position> reported=new Dictionary<string,Position>();
     readonly Dictionary<string,(Step Step,long At)> steps=[];
     IReadOnlyList<Wire> wires=[];
 
@@ -288,7 +293,7 @@ public sealed class CockpitFlight : IDisposable
     }
     void ClosePanel()
     {
-        var mine=panel;panel=null;firstReport=wrongPanel=false;positions.Clear();
+        var mine=panel;panel=null;firstReport=wrongPanel=false;positions.Clear();reported=new Dictionary<string,Position>();
         try{mine?.Dispose();}catch(Exception){}
     }
 
@@ -340,7 +345,7 @@ public sealed class CockpitFlight : IDisposable
     /// <summary>Takes in a report and returns the controls that moved from one known stop to another.</summary>
     HashSet<string> Take(PanelReport report)
     {
-        var moved=new HashSet<string>();
+        var moved=new HashSet<string>();reported=report.Positions;
         foreach(var control in device!.Controls)
         {
             if(report.Positions.GetValueOrDefault(control.Id) is var position&&position==Position.Unknown)continue;
@@ -542,7 +547,7 @@ public sealed class CockpitFlight : IDisposable
             Controls=(device??DeviceTypes.Find(profile?.DeviceTypeId??"")??DeviceTypes.Pz55).Controls.ToDictionary(x=>x.Id,x=>
             {
                 var reading=Reading(assigned.TryGetValue(x.Id,out var value)?ActionCatalogue.Describe(value.ActionId).State:null,now);var (step,at)=steps.GetValueOrDefault(x.Id,(nothing,0));
-                return new ControlReading(x.Id,positions.GetValueOrDefault(x.Id),reading.Value,wires.FirstOrDefault(y=>y.Control==x)?.Engine.Waiting==true,step,at,reading.Reason);
+                return new ControlReading(x.Id,positions.GetValueOrDefault(x.Id),reading.Value,wires.FirstOrDefault(y=>y.Control==x)?.Engine.Waiting==true,step,at,reading.Reason,reported.GetValueOrDefault(x.Id));
             })
         };
     }

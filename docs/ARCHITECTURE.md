@@ -28,18 +28,27 @@ Performance links runs to settings through `ActualHashes`. `RunEvidence` groups 
 
 `Dashboard.cs` is the Next flight line opened up. It reads the state the modules already hold and has no timer, port or file access of its own. `OpenAtStart` picks the first screen from `LastModule` and `OpenLastSection`.
 
+## Undo and history
+
+`EditHistory<T>` in the core holds the steps of one document as whole states, in memory. Every call names the state the document is in, and steps that were made for another state are dropped. `GraphicsHistory.cs`, `CockpitView.History.cs` and `HotasView.History.cs` each feed it from one place: `AcceptDraft`, the end of a drawing, and `Change`.
+
+`HistoryWindow` shows versions, comparisons and removed documents for all three through `IHistorySource`. `ProfileStore` and `CockpitStore` hold the versions. A source can reach its own store and nothing that writes to Elite.
+
 ## Cockpit
 
 `EliteGraphics.Core/Cockpit` decides, `EliteGraphics.App/Cockpit` shows and holds the wording. The core returns enums, IDs and numbers.
 
 - `Devices`, `Bindings`, `ActionCatalogue` and `Outputs`: the panel layout, a read-only view of the active ship preset, searchable actions, and the choice of key or joystick button with its conflicts.
-- `CockpitStore`: profiles, the applied copy, joystick numbers and confirmations under `cockpit` in the data folder. Writes are atomic. A damaged or newer file is reported and left alone.
+- `CockpitStore`: profiles, the applied copy, joystick numbers, confirmations, stick setups and the versions of profiles and setups under `cockpit` in the data folder. Writes are atomic. A version is pending until its document is saved. A damaged or newer file is reported and left alone.
 - `SwitchEngine`: what one movement asks for. Practice and flight use the same engine. Practice has no port, store or path.
-- `BindingsSetup`: writes, verifies and undoes the separate preset copy, never the preset Elite uses. It holds the ADR 015 target lock in the Bindings folder. Nothing else writes in Elite's folder from this module.
+- `BindingsSetup`: writes, verifies and undoes the separate preset copy, never the preset Elite uses. It holds the ADR 015 target lock in the Bindings folder, and asks the caller once more whether the reviewed plan still holds. The caller answers with `CockpitStore.Hold`, so no other window of the console changes the store until the file is in place. The last look at the game, the selection and the target comes after that answer. Nothing else writes in Elite's folder from this module.
 - `CockpitFlight`: joins the panel, the ship and one output behind the gates of ADR 021. `Watch` only reads. `Use` is the only call that can send. All steps run under one lock, so a stop falls between two of them.
+- `InputDevices`, `ControlMap` and `GameModes`: the controls of a stick or throttle and their signals, every binding of the presets in use, and which modes can be live together. A model that no preset names yet has a planned key. `MapEditor.Settle` gives its changes to the real device on every read. A control whose signal was given to another control has no signal, and its changes stay planned until the pilot finds one. Both writers refuse a planned key.
+- `MapEditor` and `MapCheck`: a draft is a set of slot changes without an order. The check looks at the whole result, never at one step, and offers only fixes that hold in it.
+- `InputFinder`: Find by pressing. It reads one controller through its own port, which has no way to send.
 - `Ports` and `WindowsPorts`: everything that touches Windows. Tests use pretend ports. `CockpitPorts.None` cannot send.
 
-`CockpitView` edits drafts, `FlightView` leads from a saved profile to switches that work. The window reads the latest flight snapshot; it does not keep its own copy.
+`CockpitView` edits drafts, `FlightView` leads from a saved profile to switches that work. `HotasView` edits sticks and throttles. `DeviceMap` lays out the labels and lines around a stick or throttle, and `DeviceArt` holds those drawings as paths. An X52 is one `InputDevice` whose inputs have a `DevicePart`, and the page shows one part at a time. `HotasLink` keeps the stored draft, where a plan stands for a control, and `MapEditor.Settle` works out the draft for the page, the review and the writer. `PanelArt` turns the PZ55's measurements and the reported positions into shapes through one small camera, and `PanelDrawing` lays them out with their labels and keys. Both kinds of key are a `PickKey`, which shows its frame only while the keyboard is used. The window reads the latest flight snapshot; it does not keep its own copy.
 
 ## Release
 
