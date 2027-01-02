@@ -22,7 +22,7 @@ static partial class CockpitTests
         }
         public BindingsSnapshot Active=>new BindingsReader(Bindings,Game).Read();
         public string Game="";
-        public BindingsSetup Setup=>new(Data,Bindings,()=>Running??throw new InvalidOperationException(),()=>Active);
+        public BindingsSetup Setup=>new(Data,Bindings,()=>Running??throw new InvalidOperationException(),()=>Active,x=>new BindingsReader(Bindings,Game).ReadMap(x));
         public string At(string file)=>Path.Combine(Bindings,file);
         public void Put(string file,string text)=>File.WriteAllText(At(file),text);
         public string Text(string file)=>File.ReadAllText(At(file));
@@ -56,8 +56,8 @@ static partial class CockpitTests
     public static bool Child(string[] args)
     {
         if(args is not["--cockpit-crash",var data,var bindings,var step,var undo])return false;
-        var store=new CockpitStore(data);BindingsSnapshot Read()=>new BindingsReader(bindings,"").Read();var setup=new BindingsSetup(data,bindings,()=>false,Read){AfterStep=at=>{if(at==step)Process.GetCurrentProcess().Kill();}};
-        if(undo.Length>0)setup.Undo(undo);else setup.Write(setup.Plan(store.Profiles("pz55").Single(),Read(),vjoy,store.Joystick,"Panel"),[]);
+        var store=new CockpitStore(data);BindingsSnapshot Read()=>new BindingsReader(bindings,"").Read();var maps=new BindingsReader(bindings,Path.Combine(data,"game"));var setup=new BindingsSetup(data,bindings,()=>false,Read,x=>maps.ReadMap(x)){AfterStep=at=>{if(at==step)Process.GetCurrentProcess().Kill();}};
+        if(undo.Length>0)setup.Undo(undo);else if(store.Hotas.Setups is [{Draft:var draft}])setup.WriteMap(setup.PlanMap(maps.ReadMap(),draft,[],"Panel"));else setup.Write(setup.Plan(store.Profiles("pz55").Single(),Read(),vjoy,store.Joystick,"Panel"),[]);
         return true;
     }
     static void Crash(Hangar hangar,string step,string undo="")

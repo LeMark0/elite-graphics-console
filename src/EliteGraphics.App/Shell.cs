@@ -156,7 +156,7 @@ public partial class MainWindow
     void StartCockpit()
     {
         var store=new CockpitStore(dataFolder);ports=cockpitPorts(settings.Paths.Game);
-        CockpitModule.Start(store,new CockpitSources(ReadBindings,()=>lastVJoy),new CockpitHost(Prompt,ConfirmCockpit,text=>StatusText.Text=text,RenderHeader,file=>OpenFolder(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(System.IO.Path.Combine(dataFolder,"cockpit",file)))!)));
+        CockpitModule.Start(store,new CockpitSources(ReadBindings,()=>lastVJoy,ReadMap,ports.Input),new CockpitHost(Prompt,ConfirmCockpit,text=>StatusText.Text=text,RenderHeader,file=>OpenFolder(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(System.IO.Path.Combine(dataFolder,"cockpit",file)))!)));
         cockpitStore=store;ConnectCockpit();
         // The last chance to let go of a key or button when the app goes down by itself.
         AppDomain.CurrentDomain.ProcessExit+=(_,_)=>flight?.Dispose();AppDomain.CurrentDomain.UnhandledException+=(_,_)=>flight?.Dispose();
@@ -193,8 +193,9 @@ public partial class MainWindow
         // A flight that still lets go keeps its place, so what may be down stays on screen.
         if(FlightIsLive)return;
         if(flight!=null){flight.Changed-=FlightChanged;flight.Dispose();}ports=cockpitPorts(settings.Paths.Game);lastVJoy=notChecked;flight=new CockpitFlight(ports,cockpitStore,ReadBindings);flight.Changed+=FlightChanged;
-        CockpitModule.Connect(new CockpitLink(flight,new BindingsSetup(dataFolder,BindingsFolder,GameRunningForSetup,ReadBindings)));AskVJoy();LookForPanel();
+        CockpitModule.Connect(new CockpitLink(flight,new BindingsSetup(dataFolder,BindingsFolder,GameRunningForSetup,ReadBindings,ReadMap)));AskVJoy();LookForPanel();
     }
+    ControlMap ReadMap(string? preset)=>new BindingsReader(BindingsFolder,settings.Paths.Game).ReadMap(preset);
     BindingsSnapshot ReadBindings()=>new BindingsReader(BindingsFolder,settings.Paths.Game).Read();
     static readonly VJoyInfo notChecked=new(VJoyState.NotChecked,0,0);
     VJoyInfo lastVJoy=notChecked;IJoystickPort? askedVJoy;
@@ -231,5 +232,5 @@ public partial class MainWindow
         var go=new Button{Name="ConfirmCockpit",Content=verb};go.Click+=(_,_)=>window.DialogResult=true;actions.Children.Add(go);
         return window.ShowDialog()==true;
     }
-    bool ConfirmCockpitLeave()=>CockpitModule.UnsavedCount==0||ConfirmCockpit("Unsaved Cockpit changes",(CockpitModule.UnsavedCount==1?"1 change is":$"{CockpitModule.UnsavedCount} changes are")+" not saved to a profile. Closing now discards "+(CockpitModule.UnsavedCount==1?"it.":"them."),"Discard and close");
+    bool ConfirmCockpitLeave()=>CockpitModule.UnsavedCount==0||ConfirmCockpit("Unsaved Cockpit changes",(CockpitModule.UnsavedCount==1?"1 change is":$"{CockpitModule.UnsavedCount} changes are")+" not saved. Closing now discards "+(CockpitModule.UnsavedCount==1?"it.":"them."),"Discard and close");
 }

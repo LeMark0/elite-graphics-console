@@ -3,7 +3,7 @@ using EliteGraphics.Core.Cockpit;
 /// <summary>Synthetic fixtures only: no device, driver, game folder or input library.</summary>
 static partial class CockpitTests
 {
-    public static void Register(Action<string,Action> test){Devices(test);Bindings(test);Outputs(test);Store(test);Engine(test);Setup(test);Copies(test);Flight(test);Ports(test);}
+    public static void Register(Action<string,Action> test){Devices(test);Bindings(test);Outputs(test);Store(test);Engine(test);Setup(test);Copies(test);Flight(test);Ports(test);Hotas(test);History(test);}
 
     /// <summary>For a rule that only exists on Windows. The harness prints SKIP, which is not a pass.</summary>
     public sealed class Skipped(string why) : Exception(why);

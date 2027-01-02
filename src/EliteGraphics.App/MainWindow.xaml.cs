@@ -46,7 +46,7 @@ public partial class MainWindow : Window
     internal MainWindow(string dataRoot,Func<bool> gameRunning,Func<string,CockpitPorts>? cockpitPorts=null)
     {
         this.gameRunning=gameRunning;this.cockpitPorts=cockpitPorts??(_=>CockpitPorts.None);dataFolder=dataRoot;
-        InitializeComponent();AppVersionText.Text="ELITE CONSOLE  /  "+typeof(MainWindow).Assembly.GetName().Version!.ToString(3);foreach(var column in DiffGrid.Columns.OfType<DataGridTextColumn>())column.ElementStyle=(Style)FindResource("CellText");store=new ProfileStore(dataRoot);benchmarks=new BenchmarkStore(dataRoot);apply=new ApplyService(dataRoot,GameRunning);settingsFile=Path.Combine(dataRoot,"settings.json");
+        InitializeComponent();AppVersionText.Text="ELITE CONSOLE  /  "+AppVersion.Of(typeof(MainWindow).Assembly);foreach(var column in DiffGrid.Columns.OfType<DataGridTextColumn>())column.ElementStyle=(Style)FindResource("CellText");store=new ProfileStore(dataRoot);benchmarks=new BenchmarkStore(dataRoot);apply=new ApplyService(dataRoot,GameRunning);settingsFile=Path.Combine(dataRoot,"settings.json");
         settings=File.Exists(settingsFile)?JsonIO.Load<LocalSettings>(settingsFile):new LocalSettings();
         if(settings.Paths.Game.Length==0)settings.Paths.Game=DiscoverGame();
         ModeBox.ItemsSource=new[]{"VR","FLAT"};PlanetBox.ItemsSource=new[]{512,1024,2048,2560,4096};GalaxyBox.ItemsSource=new[]{512,1024,2048,2560,4096};
@@ -110,7 +110,7 @@ public partial class MainWindow : Window
     {
         loading=true;
         revisions=store.List();identities=revisions.ToDictionary(x=>x.Id,store.Identity);
-        heads=store.Heads().OrderByDescending(x=>x.Protected).ThenBy(x=>x.Historical).ThenBy(x=>x.Mode=="VR"?0:1).ThenByDescending(x=>x.Created).ToArray();
+        RemovedPresetsButton.Visibility=Show(revisions.Count==0&&store.DeletedHeads().Count>0);heads=store.Heads().OrderByDescending(x=>x.Protected).ThenBy(x=>x.Historical).ThenBy(x=>x.Mode=="VR"?0:1).ThenByDescending(x=>x.Created).ToArray();
         presetRows=heads.Select(x=>new PresetRow(x,IdentityOf(x))).ToArray();ShowPresetRows();
         ComparePresets.ItemsSource=revisions.OrderByDescending(x=>x.Protected).ThenBy(x=>x.Historical).ThenByDescending(x=>x.Created).ToList();
         var compareIds=settings.ComparisonIds??revisions.Where(x=>x.Mode=="VR"&&!x.Historical).OrderByDescending(x=>x.Protected).ThenByDescending(x=>x.Created).Take(4).Select(x=>x.Id).ToList(); foreach(var profile in revisions.Where(x=>compareIds.Contains(x.Id)))ComparePresets.SelectedItems.Add(profile);
@@ -156,7 +156,7 @@ public partial class MainWindow : Window
         // Read and resolve first: a revision that cannot be edited must leave the open preset and its draft as they were.
         var files=current??store.Files(profile.Id);var captured=definitions??store.Definitions(profile.Id);_=GraphicsModel.ActiveFile(files);
         if(captured.Length>0)foreach(var (feature,_) in TextureFeatures)_=GraphicsModel.Texture(files,captured,feature);
-        viewingGame=unopened=false;ClearOutcome();loading=true;terminalRows=[];TerminalNotes.Text="";draftFiles=null;currentWorkspace=current!=null;selected=profile;selectedFiles=files;selectedDefinitions=captured;
+        viewingGame=unopened=false;ClearOutcome();loading=true;terminalRows=[];TerminalNotes.Text="";draftFiles=null;currentWorkspace=current!=null;selected=profile;openDocument=current!=null||heads.All(x=>x.Id!=profile.Id)?profile.Id:store.Identity(profile);selectedFiles=files;selectedDefinitions=captured;
         NameBox.Text=profile.Name;ModeBox.SelectedItem=profile.Mode;NotesBox.Text="";
         string Q(string field)=>GraphicsModel.Quality(selectedFiles,field);
         HmdBox.Text=Q("HMDRenderTargetMultiplier");SsBox.Text=Q("SSAAMultiplier");LodBox.Text=Q("LODDistanceScale");WorkBox.Text=Q("GpuSchedulerMultiplier");ShadowBox.Text=Q("DirectionalShadowQuality");SpotBox.Text=Q("SpotShadowQuality");
@@ -217,7 +217,10 @@ public partial class MainWindow : Window
         var chosen=ComparePresets.SelectedItems.Cast<ProfileRevision>().OrderByDescending(x=>x.Protected).ThenBy(x=>x.Created).ToList();
         DiffGrid.Columns.Clear();DiffGrid.ItemsSource=null;
         if(chosen.Count<2){CompareSummary.Text="Select at least two presets. Click a preset to add or remove its column; no Ctrl key needed.";return;}
-        var sources=chosen.Select(x=>new ComparisonSource(x.DisplayName,store.Files(x.Id),store.Definitions(x.Id))).ToList();
+        // One damaged version must not keep the others from being compared, or a preset from being opened.
+        var damaged=new List<string>();var sources=new List<ComparisonSource>();
+        foreach(var x in chosen.ToArray())try{sources.Add(new(x.DisplayName,store.Files(x.Id),store.Definitions(x.Id)));}catch(Exception ex) when(HistoryWindow.IsExpected(ex)){damaged.Add(x.DisplayName);chosen.Remove(x);}
+        if(chosen.Count<2){CompareSummary.Text=string.Join(", ",damaged)+" could not be read, so there are not two presets to compare.";return;}
         bool raw=RawComparison.IsChecked==true;
         var rows=PresetComparison.Build(sources,raw,OnlyDifferences.IsChecked==true);
         var label=new FrameworkElementFactory(typeof(StackPanel));
@@ -234,6 +237,7 @@ public partial class MainWindow : Window
         DiffGrid.ItemsSource=rows;
         CompareSummary.Text=$"{chosen.Count} presets · {rows.Count} rows · Amber values differ from the first column ({chosen[0].Name}).\n"+
             (raw?"Raw semantic XML comparison includes older schemas and all overrides; absent means no stored entry. Formatting-only changes are omitted.":"Resolved view: active Custom + general/display settings + inferred planet/background values. Use Raw XML for every override and exact paths.");
+        if(damaged.Count>0)CompareSummary.Text+="\nLeft out because it could not be read: "+string.Join(", ",damaged)+".";
         if(chosen.Select(x=>x.GameBuild).Distinct().Count()>1)CompareSummary.Text+="\nMixed game builds: each preset uses its own captured definitions.";
     }
     void Compare_Changed(object sender,SelectionChangedEventArgs e)
@@ -256,7 +260,7 @@ public partial class MainWindow : Window
         var boxes=new List<TextBox>();foreach(var pair in new[]{("Elite user Graphics folder",settings.Paths.Graphics),("Game product folder (contains GraphicsConfiguration.xml)",settings.Paths.Game),("Old switcher's presets folder (optional)",settings.Paths.Legacy)}){stack.Children.Add(new TextBlock{Text=pair.Item1});var box=new TextBox{Text=pair.Item2};boxes.Add(box);stack.Children.Add(box);}
         stack.Children.Add(new TextBlock{Text="Saving paths does not move or change game files. Existing revisions retain their captured definitions.",Foreground=Brushes.LightSlateGray});var save=new Button{Content="Save paths",Margin=new Thickness(0,20,0,0),HorizontalAlignment=HorizontalAlignment.Right};save.Click+=(_,_)=>{if(!Directory.Exists(boxes[0].Text)||!File.Exists(Path.Combine(boxes[1].Text,"GraphicsConfiguration.xml"))){MessageBox.Show(window,"Select existing Graphics and game product directories.");return;}settings.Paths.Graphics=Path.GetFullPath(boxes[0].Text);settings.Paths.Game=Path.GetFullPath(boxes[1].Text);settings.Paths.Legacy=boxes[2].Text;settings.LastAppliedFingerprint="";settings.LastAppliedRevisionId=null;SaveSettings();window.DialogResult=true;};stack.Children.Add(save);if(window.ShowDialog()==true)ConnectCockpit();RefreshLive();
     });
-    Window Dialog(string title,double width,double height)=>new(){Title=title,Owner=this,Width=width,Height=height,MinWidth=width,MinHeight=height,WindowStartupLocation=WindowStartupLocation.CenterOwner,ShowInTaskbar=false};
+    Window Dialog(string title,double width,double height)=>new(){Title=title,Owner=OwnedWindows.OfType<HistoryWindow>().FirstOrDefault(x=>x.IsVisible)??(Window)this,Width=width,Height=height,MinWidth=width,MinHeight=height,WindowStartupLocation=WindowStartupLocation.CenterOwner,ShowInTaskbar=false};
     string? Prompt(string title,string label,string value){var window=Dialog(title,540,235);var stack=new StackPanel{Margin=new Thickness(24)};window.Content=stack;stack.Children.Add(new TextBlock{Text=label});var box=new TextBox{Text=value};stack.Children.Add(box);var save=new Button{Content="Save",HorizontalAlignment=HorizontalAlignment.Right,IsDefault=true};save.Click+=(_,_)=>{if(!string.IsNullOrWhiteSpace(box.Text))window.DialogResult=true;};stack.Children.Add(save);return window.ShowDialog()==true?box.Text:null;}
     bool Review(string title,string text,string verb){var window=Dialog(title,900,660);var grid=new Grid{Margin=new Thickness(22)};grid.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});grid.RowDefinitions.Add(new(){Height=GridLength.Auto});window.Content=grid;var box=new TextBox{Text=text,IsReadOnly=true,VerticalContentAlignment=VerticalAlignment.Top,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,FontFamily=new FontFamily("Consolas")};grid.Children.Add(box);var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};Grid.SetRow(buttons,1);grid.Children.Add(buttons);var cancel=new Button{Content="Cancel",IsCancel=true};buttons.Children.Add(cancel);var go=new Button{Content=verb,Style=(Style)FindResource("Primary")};go.Click+=(_,_)=>window.DialogResult=true;buttons.Children.Add(go);return window.ShowDialog()==true;}
     void RefreshRuns(string? id=null)
@@ -324,6 +328,6 @@ public partial class MainWindow : Window
         combo.SelectionChanged+=(_,_)=>{CommitBuffer();previous=combo.SelectedItem as string;if(previous!=null){original=System.Text.Encoding.UTF8.GetString(draft[previous]);text.Text=original;}};
         combo.SelectedItem=GraphicsModel.ActiveFile(draft);var panel=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};Grid.SetRow(panel,2);grid.Children.Add(panel);
         panel.Children.Add(new TextBlock{Text="XML is validated. Live files stay unchanged until Apply.",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,20,8),Foreground=Brushes.LightSlateGray});var save=new Button{Content="Use these changes",Style=(Style)FindResource("Primary")};panel.Children.Add(save);
-        save.Click+=(_,_)=>{try{CommitBuffer();draft.Validate();_=GraphicsModel.ActiveFile(draft);window.DialogResult=true;AcceptDraft(draft);NotesBox.Text=draftNotes;RefreshDirty();UpdateInventory();}catch(Exception ex){MessageBox.Show(window,ex.Message,"Cannot use draft");}};window.ShowDialog();
+        save.Click+=(_,_)=>{try{CommitBuffer();draft.Validate();_=GraphicsModel.ActiveFile(draft);window.DialogResult=true;AcceptDraft(draft,"XML edit");NotesBox.Text=draftNotes;RefreshDirty();UpdateInventory();}catch(Exception ex){MessageBox.Show(window,ex.Message,"Cannot use draft");}};window.ShowDialog();
     });
 }

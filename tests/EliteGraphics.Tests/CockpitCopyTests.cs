@@ -17,7 +17,7 @@ static partial class CockpitTests
     {
         static Wire One(XElement x)=>new((string?)x.Attribute("Device")??"",(string?)x.Attribute("DeviceIndex")??"",(string?)x.Attribute("Key")??"");
         return XDocument.Parse(xml).Root!.Elements().SelectMany(x=>new[]{x.Element("Primary"),x.Element("Secondary")}.Select(y=>(x.Name.LocalName,Slot:y!))).Where(x=>x.Slot!=null&&(string?)x.Slot.Attribute("Key") is{Length:>0})
-            .ToLookup(x=>x.LocalName,x=>new Side(One(x.Slot),x.Slot.Elements("Modifier").Select(One).ToArray(),(string?)x.Slot.Attribute("Hold")=="1"));
+            .ToLookup(x=>x.LocalName,x=>new Side(One(x.Slot),x.Slot.Elements("Modifier").Select(One).ToArray(),(string?)x.Slot.Attribute("Hold")=="1"||(string?)x.Slot.Element("Hold")?.Attribute("Value")=="1"));
     }
     static bool Gives(Side side,string route)
     {
@@ -52,7 +52,9 @@ static partial class CockpitTests
             var naming="";string NewNaming()=>Of("","",""," DeviceIndex=\"1\""," DeviceIndex=\"2\"","mixed");string VJoy()=>$"Device=\"{(Chance(0.1)?"1234BEAD":"vJoy")}\"{(naming=="mixed"?Of(""," DeviceIndex=\"1\""," DeviceIndex=\"2\""):naming)}";naming=NewNaming();
             string Side(string side)=>Chance(0.7)?Slot(side,none):Chance(0.6)?Slot(side,Keyboard(Of(keys))+(Chance(0.08)?"Hold=\"1\"":""),held.Where(_=>Chance(0.3)).Select(Keyboard).ToArray()):
                 Chance(0.15)?Slot(side,Joystick(dice.Next(1,4),"231D0127"),Chance(0.5)?[VJoy()+$" Key=\"Joy_{dice.Next(1,4)}\""]:[]):Slot(side,VJoy()+$" Key=\"Joy_{dice.Next(1,4)}\"");
-            string One(string id)=>$"<{id}>{Side("Primary")}{Side("Secondary")}{(Chance(0.1)?$"<ToggleOn Value=\"{dice.Next(2)}\"/>":"")}</{id}>";
+            // Every other preset has the long press as Elite writes it, as an element inside the slot.
+            string Long(string slot)=>number%2==0?slot:Regex.Replace(slot,"Hold=\"1\">(.*)</",">$1<Hold Value=\"1\"/></");
+            string One(string id)=>$"<{id}>{Long(Side("Primary"))}{Long(Side("Secondary"))}{(Chance(0.1)?$"<ToggleOn Value=\"{dice.Next(2)}\"/>":"")}</{id}>";
             var hangar=new Hangar(string.Concat(pool.Select(One)));var map=hangar.Store.Joystick;static string File(string name)=>name+".4.2.binds";var inUse="Pilot";
             // The general keys may come from another preset, even from another of our copies. Of this pool only Pause is a general action.
             var desk=Chance(0.35)?"Desk":"";void Select(string name){hangar.Select(name);if(desk.Length>0)hangar.Put("StartPreset.4.start",$"{desk}\n{name}\n{name}\n{name}");}

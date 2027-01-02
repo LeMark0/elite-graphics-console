@@ -69,6 +69,25 @@ public interface IGamePort { GameReading Read(); bool IsFocused(); }
 public sealed record ShipReport(long Sequence,DateTimeOffset? WrittenAt,DateTimeOffset? SessionStartedAt,bool SessionOpen,long? Flags,bool InMainShip,int? GuiFocus,bool Good,DateTimeOffset? SavedAt);
 public interface IShipPort { ShipReport Read(); }
 
+/// <summary>What one controller's own report says, in Elite's words. Down: buttons, and the directions of the hat. Axes run from 0 to 1. At is GetTimestamp of the port's clock. AfterGap: older reports were lost just before this one.</summary>
+public sealed record InputReport(long At,IReadOnlySet<string> Down,IReadOnlyDictionary<string,double> Axes,bool AfterGap=false);
+public sealed record FoundInput(string DeviceId,string Path);
+/// <summary>Reads a controller. It cannot send anything to one.</summary>
+public interface IInputPort
+{
+    /// <summary>The joystick parts of this model that are present, never its mouse or keyboard part. Starts no reading.</summary>
+    IReadOnlyList<FoundInput> Find(InputDevice device);
+    /// <summary>For reading only, and shared, so Elite keeps hearing it.</summary>
+    IInputConnection Open(FoundInput found);
+}
+/// <summary>Dispose gives the controller back, and returns only when it has.</summary>
+public interface IInputConnection : IDisposable
+{
+    bool Lost{get;}
+    /// <summary>The next report in order, or null when none is waiting. Windows sends one when something changes, so there may be none until then.</summary>
+    InputReport? Next();
+}
+
 /// <summary>Names of running programs that also read the panel or feed vJoy.</summary>
 public interface IMapperPort { IReadOnlyList<string> Running(); }
 
@@ -81,6 +100,8 @@ public sealed class CockpitPorts
     public IGamePort Game{get;init;}=nothing;
     public IShipPort Ship{get;init;}=nothing;
     public IMapperPort Mappers{get;init;}=nothing;
+    /// <summary>For InputFinder only. A flight never asks it.</summary>
+    public IInputPort Input{get;init;}=nothing;
     public TimeProvider Clock{get;init;}=TimeProvider.System;
 
     /// <summary>Nothing present, nothing sent.</summary>
@@ -88,10 +109,10 @@ public sealed class CockpitPorts
     /// <summary>Creating these opens nothing. Anywhere but 64-bit Windows this is None.</summary>
     public static CockpitPorts Windows(string gameFolder)=>!OperatingSystem.IsWindows()||!Environment.Is64BitProcess?None:new()
     {
-        Panel=new WindowsPanel(TimeProvider.System),Joystick=new WindowsJoystick(),Keyboard=new WindowsKeyboard(),Game=new WindowsGame(gameFolder),Ship=new WindowsShip(),Mappers=new WindowsMappers()
+        Panel=new WindowsPanel(TimeProvider.System),Joystick=new WindowsJoystick(),Keyboard=new WindowsKeyboard(),Game=new WindowsGame(gameFolder),Ship=new WindowsShip(),Mappers=new WindowsMappers(),Input=new WindowsInput(TimeProvider.System)
     };
 
-    sealed class Nothing : IPanelPort,IJoystickPort,IKeyboardPort,IGamePort,IShipPort,IMapperPort
+    sealed class Nothing : IPanelPort,IJoystickPort,IKeyboardPort,IGamePort,IShipPort,IMapperPort,IInputPort
     {
         public int Count(DeviceType device)=>0;
         IPanelConnection IPanelPort.Open(DeviceType device)=>throw new IOException("No panel.");
@@ -104,5 +125,7 @@ public sealed class CockpitPorts
         public bool IsFocused()=>false;
         ShipReport IShipPort.Read()=>new(0,null,null,false,null,false,null,false,null);
         public IReadOnlyList<string> Running()=>[];
+        IReadOnlyList<FoundInput> IInputPort.Find(InputDevice device)=>[];
+        IInputConnection IInputPort.Open(FoundInput found)=>throw new IOException("No controller.");
     }
 }

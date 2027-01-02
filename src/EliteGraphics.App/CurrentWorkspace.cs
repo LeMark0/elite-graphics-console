@@ -24,20 +24,17 @@ public partial class MainWindow
         NoRecording();NeedSelection();if(!currentWorkspace)return;
         var name=Prompt("Save as preset","Preset name","Current game settings");if(name==null)return;
         var files=Edited();if(!ReviewSave(selectedFiles!,files,name,(string)ModeBox.SelectedItem,NotesBox.Text,"CAPTURED GAME"))return;
-        FinishSave(store.Fork(name,(string)ModeBox.SelectedItem,files,selectedDefinitions,selected!.GameBuild,NotesBox.Text));
+        var steps=GraphicsSteps;FinishSave(store.Fork(name,(string)ModeBox.SelectedItem,files,selectedDefinitions,selected!.GameBuild,NotesBox.Text));graphicsSteps[openDocument]=steps;RenderHeader();
     });
     void DeletePreset_Click(object sender,RoutedEventArgs e)=>Guard(()=>
     {
         NoRecording();NeedSavedPreset();var count=store.History(selected!.Id).Count;
-        if(MessageBox.Show(this,$"Delete preset ‘{selected.Name}’ from the library?\n\n{count} revision(s) will be hidden. Revision files remain in the local library for recovery and benchmark references. Other presets and the settings applied to the game stay unchanged."+(IsDirty?"\n\nUnsaved edits will be discarded.":""),"Delete preset",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
-        store.Delete(selected.Id);currentWorkspace=false;draftFiles=null;selected=null;selectedFiles=null;terminalRows=[];editorKey=EditorKey();
-        RefreshLibrary();if(selected==null)ShowGameFiles();
+        if(MessageBox.Show(this,$"Delete preset ‘{selected.Name}’ from the library?\n\nIts {(count==1?"version stays":$"{count} versions stay")} in the library, with the runs that belong to them. History, under Removed, brings the preset back. Other presets and the settings applied to the game stay unchanged."+(IsDirty?"\n\nUnsaved edits will be discarded.":""),"Delete preset",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+        var name=selected.Name;store.Delete(selected.Id);currentWorkspace=false;draftFiles=null;selected=null;selectedFiles=null;terminalRows=[];editorKey=EditorKey();
+        RefreshLibrary();if(selected==null)ShowGameFiles();StatusText.Text=$"{name} is removed. History brings it back under Removed.";
     });
-    void AcceptDraft(FileSet files)
-    {
-        files.Validate();_=GraphicsModel.ActiveFile(files);
-        draftFiles=files;ClearOutcome();LoadDraftControls(files);RefreshDirty();UpdateInventory();
-    }
+    /// <summary>One edit of the draft, whatever it changed. The title names it for undo.</summary>
+    void AcceptDraft(FileSet files,string title){var before=DraftNow;ShowDraft(files);GraphicsSteps.Did(title,before,files);RenderHeader();}
     void EditSetting_Click(object sender,RoutedEventArgs e)
     {
         if((sender as FrameworkElement)?.DataContext is SettingEntry row)Guard(()=>EditSetting(row));
@@ -46,6 +43,7 @@ public partial class MainWindow
     {
         if((e.OriginalSource as FrameworkElement)?.DataContext is SettingEntry row)Guard(()=>EditSetting(row));
     }
+    string Changed(SettingEntry row,string value)=>$"{row.Setting} {row.DisplayValue} → {SettingEditor.Choices(row,selectedDefinitions).Where(x=>x.Value==value).Select(x=>x.Label).FirstOrDefault()??Readable(new(row.Source,row.Path,"",""),value,selectedDefinitions)}";
     sealed record ValueChoice(string Value,string Label){public override string ToString()=>Label;}
     void EditSetting(SettingEntry row)
     {
@@ -59,7 +57,7 @@ public partial class MainWindow
         panel.Children.Add(new TextBlock{Text="Current: "+row.DisplayValue+"\n"+(choices.Count>0?"Choose a value. Changes are kept in the draft.":"Enter the raw XML value shown above. Multipliers use 1.0; percentage fields use fractions (0.7 = 70%). Changes are kept in the draft."),TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,16)});
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};panel.Children.Add(buttons);buttons.Children.Add(new Button{Content="Cancel",IsCancel=true});
         var use=new Button{Content="Use value",IsDefault=true,Style=(Style)FindResource("Primary")};buttons.Children.Add(use);
-        use.Click+=(_,_)=>{try{var value=choices.Count>0?(combo.SelectedItem as ValueChoice)?.Value??throw new ArgumentException("Choose a value."):input.Text;var updated=SettingEditor.Change(files,row,value);_=GraphicsModel.ActiveFile(updated);window.DialogResult=true;AcceptDraft(updated);}catch(Exception ex){MessageBox.Show(window,ex.Message,"Cannot use value");}};
+        use.Click+=(_,_)=>{try{var value=choices.Count>0?(combo.SelectedItem as ValueChoice)?.Value??throw new ArgumentException("Choose a value."):input.Text;var updated=SettingEditor.Change(files,row,value);_=GraphicsModel.ActiveFile(updated);window.DialogResult=true;AcceptDraft(updated,Changed(row,value));}catch(Exception ex){MessageBox.Show(window,ex.Message,"Cannot use value");}};
         window.ShowDialog();
     }
 }

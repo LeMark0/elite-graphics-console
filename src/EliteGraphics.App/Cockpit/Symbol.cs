@@ -4,7 +4,7 @@ using System.Windows.Media;
 
 namespace EliteGraphics.App.Cockpit;
 
-/// <summary>A line symbol drawn for this app on a 24 unit grid. It takes the colour of the text around it and always stands beside a label.</summary>
+/// <summary>A line symbol drawn for this app on a 24 unit grid. It takes the colour of the text around it and stands beside a label. Only undo and redo stand alone, with their names for the pointer and the screen reader.</summary>
 public sealed class Symbol : FrameworkElement
 {
     static readonly Dictionary<string,Geometry> shapes=new Dictionary<string,string>
@@ -28,7 +28,10 @@ public sealed class Symbol : FrameworkElement
         ["clear"]="M5,5 L19,19 M19,5 L5,19",
         ["graphics"]="M3,4 H21 V17 H3 Z M3,13.5 L8,9 L12,12.5 L16,8 L21,12.5 M9,20.5 H15",
         ["performance"]="M3,3.5 V20.5 H21 M6.5,15.5 L10.5,10 L14,13 L19.5,6",
-        ["add"]="M12,4 V20 M4,12 H20"
+        ["add"]="M12,4 V20 M4,12 H20",
+        ["undo"]="M8.5,4.5 L4,9 L8.5,13.5 M4,9 H14.5 A5,5 0 0 1 14.5,19 H9",
+        ["redo"]="M15.5,4.5 L20,9 L15.5,13.5 M20,9 H9.5 A5,5 0 0 0 9.5,19 H15",
+        ["history"]="M4.2,9 A8.5,8.5 0 1 1 3.5,12 M4,4 V9 H9 M12,7.5 V12.5 L15.5,14.5"
     }.ToDictionary(x=>x.Key,x=>{var shape=Geometry.Parse(x.Value);shape.Freeze();return shape;});
     public static readonly DependencyProperty KindProperty=DependencyProperty.Register(nameof(Kind),typeof(string),typeof(Symbol),new FrameworkPropertyMetadata("",FrameworkPropertyMetadataOptions.AffectsRender));
     static readonly DependencyProperty InkProperty=TextElement.ForegroundProperty.AddOwner(typeof(Symbol),new FrameworkPropertyMetadata(Brushes.White,FrameworkPropertyMetadataOptions.Inherits|FrameworkPropertyMetadataOptions.AffectsRender));

@@ -41,7 +41,7 @@ internal sealed record ChoiceCard(string Title,string Help,string Reason,string 
 /// <summary>What the module needs from the window. Tests pass their own.</summary>
 internal sealed record CockpitHost(Func<string,string,string,string?> Prompt,Func<string,string,string,bool> Confirm,Action<string> Say,Action Changed,Action<string> ShowFile);
 /// <summary>Read-only facts from outside the module: Elite's bindings and the virtual joystick.</summary>
-internal sealed record CockpitSources(Func<BindingsSnapshot> Bindings,Func<VJoyInfo> VJoy);
+internal sealed record CockpitSources(Func<BindingsSnapshot> Bindings,Func<VJoyInfo> VJoy,Func<string?,ControlMap> Map,IInputPort Inputs);
 /// <summary>The parts that can write a preset copy or send. Only the flight page gets them.</summary>
 internal sealed record CockpitLink(CockpitFlight Flight,BindingsSetup Setup);
 

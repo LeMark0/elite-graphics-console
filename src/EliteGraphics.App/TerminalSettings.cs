@@ -155,7 +155,7 @@ public partial class MainWindow
             if(terminalRows.Any(r=>r!=row&&r.Pending))throw new InvalidOperationException("Finish or cancel the other pending edit first.");
             inlineCommitting=true;var updated=ChangeInline(row,row.Input);row.Error="";
             // Clear pending presentation rows before reloading the shared draft.
-            terminalRows=[];AcceptDraft(updated);return true;
+            var title=row.Texture!=null||row.IsStarCount?$"{row.Entry.Setting} {row.Entry.DisplayValue} → {row.Choices.FirstOrDefault(x=>x.Value==row.Input)?.Label??row.Input}":Changed(row.Entry,row.Input);AcceptDraft(updated,title);return true;
         }
         catch(Exception ex){row.Error=ex.Message;RefreshDirty();return false;}
         finally{inlineCommitting=false;RefreshDirty();}

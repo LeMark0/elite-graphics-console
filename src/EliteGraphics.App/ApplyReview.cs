@@ -49,6 +49,7 @@ public partial class MainWindow
         return CreateChangeReview(changes,"REVIEW / SAVE PRESET",name,baseline,"TO SAVE",update?"Update preset":"Save preset","Saves to your preset library only. Game settings are unchanged. Cancel returns to your draft.",definitions).ShowDialog()==true;
     }
 
+    static string Readable(SettingDiff change,string value,byte[] defs)=>SettingsInventory.FormatValue(SettingReference.Field(change.Path),value,defs.Length>0?XmlIO.Read(defs).Root:null,change.File.EndsWith(".fxcfg")||change.File is "Settings.xml" or "DisplaySettings.xml");
     Window CreateChangeReview(IReadOnlyList<SettingDiff> changes,string heading,string name,string beforeLabel,string afterLabel,string action,string explanation,byte[]? definitions=null,UIElement? evidence=null)
     {
         var window=Dialog("Review changes",1040,650);window.Name="ChangeReviewWindow";var panel=new DockPanel{Margin=new Thickness(24)};window.Content=panel;
@@ -63,9 +64,7 @@ public partial class MainWindow
         string Display(SettingDiff change,string value)
         {
             if(change.File=="Preset metadata")return value;
-            var defs=definitions??selectedDefinitions;
-            var field=SettingReference.Field(change.Path);var readable=SettingsInventory.FormatValue(field,value,defs.Length>0?XmlIO.Read(defs).Root:null,change.File.EndsWith(".fxcfg")||change.File is "Settings.xml" or "DisplaySettings.xml");
-            return readable==value?value:readable+"\nRaw: "+value;
+            var readable=Readable(change,value,definitions??selectedDefinitions);return readable==value?value:readable+"\nRaw: "+value;
         }
         var table=new DataGrid{IsReadOnly=true,ItemsSource=changes.Select(c=>new{Setting=SettingsInventory.Label(SettingReference.Field(c.Path))+"\n"+c.File+"\n"+c.Path,Current=Display(c,c.Before),Preset=Display(c,c.After)}),CanUserReorderColumns=false};panel.Children.Add(table);
         foreach(var (label,field,width) in new[]{("SETTING / FILE","Setting",2d),(beforeLabel,"Current",1d),(afterLabel,"Preset",1d)})table.Columns.Add(new DataGridTextColumn{Header=label,Binding=new Binding(field),Width=new DataGridLength(width,DataGridLengthUnitType.Star),ElementStyle=(Style)FindResource("CellText")});

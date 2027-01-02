@@ -33,6 +33,8 @@ public sealed class FileSet : Dictionary<string, byte[]>
     public Dictionary<string,string> Hashes() => this.ToDictionary(k => k.Key, v => Hash(v.Value), StringComparer.OrdinalIgnoreCase);
     public static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
     public string Fingerprint() => Hash(Encoding.UTF8.GetBytes(string.Join("\n", Hashes().OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase).Select(x => x.Key.ToLowerInvariant()+":"+x.Value))));
+    /// <summary>Two sets are the same when they have the same files with the same bytes.</summary>
+    public static IEqualityComparer<FileSet> ByContent { get; } = EqualityComparer<FileSet>.Create((a,b) => ReferenceEquals(a,b) || a!=null && b!=null && a.Count==b.Count && a.All(x => b.TryGetValue(x.Key,out var bytes) && bytes.AsSpan().SequenceEqual(x.Value)), x => x.Fingerprint().GetHashCode(StringComparison.Ordinal));
     public static bool Allowed(string name) => name == Path.GetFileName(name) && !name.Contains(':') && !name.Contains('\\') && !name.Contains('/') && !name.StartsWith('.') && new[]{".xml",".fxcfg",".start"}.Contains(Path.GetExtension(name), StringComparer.OrdinalIgnoreCase);
     public static FileSet Read(string folder)
     {
